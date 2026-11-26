@@ -705,7 +705,7 @@ class EMGRecording(Recording):
             if self.channels is not None:
                 for channel_number, channel in enumerate(self.channels):
                     column_names[channel_number] = channel.name
-            data_frame.rename(columns=column_names, inplace=True)
+            data_frame = data_frame.rename(columns=column_names)
 
             self._data = data_frame
 
@@ -910,8 +910,7 @@ class EMGRecording(Recording):
                 [channels_dataframe, pd.DataFrame([channel_dict])],
                 ignore_index=True,
             )
-        channels_dataframe.dropna(axis=1, how="all", inplace=True)
-        return channels_dataframe
+        return channels_dataframe.dropna(axis=1, how="all")
 
     def list_electrodes(self) -> pd.DataFrame:
         """
@@ -944,8 +943,7 @@ class EMGRecording(Recording):
                 [electrodes_dataframe, pd.DataFrame([electrode_dict])],
                 ignore_index=True,
             )
-        electrodes_dataframe.dropna(axis=1, how="all", inplace=True)
-        return electrodes_dataframe
+        return electrodes_dataframe.dropna(axis=1, how="all")
 
 
 class EMGRun(Run):

@@ -664,8 +664,7 @@ class Participant(Entity):
                 [sessions_dataframe, pd.DataFrame([session_dict])],
                 ignore_index=True,
             )
-        sessions_dataframe.dropna(axis=1, how="all", inplace=True)
-        return sessions_dataframe
+        return sessions_dataframe.dropna(axis=1, how="all")
 
     def get_top_level_entities(self) -> list[str | Any]:
         """

@@ -604,8 +604,7 @@ class Dataset:
                 [participants_dataframe, pd.DataFrame([participant_dict])],
                 ignore_index=True,
             )
-        participants_dataframe.dropna(axis=1, how="all", inplace=True)
-        return participants_dataframe
+        return participants_dataframe.dropna(axis=1, how="all")
 
     def _columns(self) -> set[Column]:
         """
