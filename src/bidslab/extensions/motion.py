@@ -13,18 +13,16 @@ sidecars and data tables.
 #
 #  SPDX-License-Identifier: BSD-3-Clause
 
-import json
 import os
 import pathlib
-import re
 from collections.abc import Mapping, MutableSequence, Sequence
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from warnings import warn
 
 import pandas as pd
 
-from bidslab.common.base import BaseAcquisition, BaseTask, Entity, check_entity_mismatch
+from bidslab.common.base import BaseAcquisition, BaseTask, Entity
 from bidslab.common.specs_misc import (
     Column,
     Event,
@@ -34,7 +32,6 @@ from bidslab.common.specs_misc import (
     get_events_from_files,
     write_events_to_files,
 )
-from bidslab.settings import get_settings_value
 from bidslab.utils.dict_manipulation import (
     ManipulateKeysOption,
     clean_dict,
@@ -47,7 +44,7 @@ from bidslab.utils.exceptions import (
 from bidslab.utils.helpers import (
     add_object_to_sequence,
     append_path,
-    get_entity_from_file,
+    get_next_entity_ids,
     get_tsv_json_files,
     load_tsv_data,
     parse_descriptive_tsv,
@@ -57,6 +54,9 @@ from bidslab.utils.helpers import (
     write_json,
 )
 from bidslab.utils.string_manipulation import to_snakecase
+
+if TYPE_CHECKING:
+    from bidslab.common import Datatype
 
 MOTION_CHANNEL_COMPONENT_ALLOWED_FIELD_ENTRIES = {
     "x",
@@ -80,6 +80,46 @@ MOTION_CHANNEL_TYPE_ALLOWED_FIELD_ENTRIES = {
     "ORNT",
     "POS",
     "VEL",
+}
+
+MOTION_SCHEMAS = {
+    "task": {
+        "task_name",
+        "task_description",
+        "instructions",
+    },
+    "hardware": {
+        "manufacturer",
+        "manufacturers_model_name",
+        "software_versions",
+        "device_serial_number",
+    },
+    "institution": {
+        "institution_name",
+        "institution_address",
+        "institutional_department_name",
+    },
+    "tracksys": {
+        "tracking_system_name",
+    },
+    "acquisition": {
+        "sampling_frequency",
+        "accel_channel_count",
+        "angaccel_channel_count",
+        "gyro_channel_count",
+        "jntang_channel_count",
+        "latency_channel_count",
+        "magn_channel_count",
+        "misc_channel_count",
+        "missing_values",
+        "motion_channel_count",
+        "ornt_channel_count",
+        "pos_channel_count",
+        # "sampling_frequency_effective",
+        "subject_artefact_description",
+        "tracked_points_count",
+        "vel_channel_count",
+    },
 }
 
 
@@ -300,6 +340,8 @@ class MotionRun(Run):
         Directory containing run-level motion files.
     run_id : int
         Numeric run identifier used to resolve ``run-<index>`` entities.
+    acquisition : MotionAcquisition
+        Top level Acquisition object.
     virtual_entity : bool
         Parameter to distinguish virtual and real entities.
     **kwargs
@@ -337,6 +379,7 @@ class MotionRun(Run):
         self,
         base_path: os.PathLike | str,
         run_id: int,
+        acquisition: "MotionAcquisition",
         virtual_entity: bool = False,
         **kwargs: Any,
     ):
@@ -344,10 +387,15 @@ class MotionRun(Run):
             base_path=base_path, run_id=run_id, virtual_entity=virtual_entity
         )
 
+        self.recording_duration: int | float | None = None
+        self.sampling_frequency_effective: int | float | None = None
+
         self._channels: MutableSequence[MotionChannel] | None = None
         self._data: Any = None
 
         self._events: Sequence[Event] | None = None
+
+        self._acquisition: MotionAcquisition | None = acquisition
 
         set_attr_from_dict(self, kwargs)
 
@@ -372,6 +420,11 @@ class MotionRun(Run):
     def channels(self) -> MutableSequence[MotionChannel] | None:
         # numpydoc ignore=RT01
         """Get the motion channels for this run."""
+        if self._channels is None:
+            tsv_path, json_path = get_tsv_json_files(
+                self.root, "*_cahnnels", self.get_top_level_entities()
+            )
+            self._channels = get_motion_channels(tsv_path=tsv_path, json_path=json_path)
         return self._channels
 
     @channels.setter
@@ -384,25 +437,8 @@ class MotionRun(Run):
         # numpydoc ignore=RT01
         """Load or return cached motion samples."""
         if self._data is None:
-            file_name = ""
-
-            # get list of top level entities
-            entities = self.get_top_level_entities()
-
-            # get all possible files with _motion.*
-            files = list(self.root.glob("*_motion.*"))
-            filenames = [f.name for f in files]
-            file_entities = [f.split(".")[0].removesuffix("_motion") for f in filenames]
-
-            # check for entity mismatches and use first one working
-            for file in file_entities:
-                # print(file, entities)
-                if check_entity_mismatch(file, entities):
-                    file_name = file
-
             tsv_path, _ = get_tsv_json_files(
-                self.root,
-                file_name + "_motion",
+                self.root, "*_motion", self.get_top_level_entities()
             )
             data_frame = load_tsv_data(path=tsv_path, header=None)
             column_names = {}
@@ -586,6 +622,8 @@ class MotionAcquisition(BaseAcquisition):
         BIDS acquisition label, usually written as ``acq-<label>``.
     sampling_frequency : int | float
         Nominal sampling frequency of the motion system in hertz.
+    tracking_system : TrackSys
+        Top level TrackSys object.
     virtual_entity : bool
         Parameter to distinguish virtual and real entities.
     **kwargs
@@ -630,6 +668,7 @@ class MotionAcquisition(BaseAcquisition):
         base_path: os.PathLike | str,
         acquisition_id: str,
         sampling_frequency: int | float,
+        tracking_system: "TrackSys",
         virtual_entity: bool = False,
         **kwargs: Any,
     ):
@@ -656,17 +695,7 @@ class MotionAcquisition(BaseAcquisition):
         self.tracked_points_count: int | float | None = None
         self.vel_channel_count: int | None = None
 
-        # Recording duration belongs to run level --> !TODO: move to Run
-        self._recording_duration: int | float | None = kwargs.pop(
-            "RecordingDuration", None
-        )
-
-        # sampling_frequency_effective belongs to run level? --> !TODO: move to Run?
-        self._sampling_frequency_effective: int | float | None = kwargs.pop(
-            "SamplingFrequencyEffective", None
-        )
-
-        self._tracking_system: TrackSys | None = None
+        self._tracking_system: TrackSys | None = tracking_system
 
         set_attr_from_dict(self, kwargs)
 
@@ -693,65 +722,27 @@ class MotionAcquisition(BaseAcquisition):
         # numpydoc ignore=RT01
         """Get runs contained in the acquisition."""
         if not self._runs:
-            file_name = ""
-
-            # get list of top level entities
-            entities = self.get_top_level_entities()
-
-            # get all possible files with _motion.*
-            files_e = list(self.root.glob("*_channels.*"))
-            filenames = [f.name for f in files_e]
-            file_entities = [
-                f.split(".")[0].removesuffix("_channels") for f in filenames
-            ]
-
-            # check for entity mismatches and use first one working
-            for file in file_entities:
-                if check_entity_mismatch(file, entities):
-                    file_name = file
-
-            tsv_path, json_path = get_tsv_json_files(
-                self.root,
-                file_name + "_channels",
-            )
-            channels = get_motion_channels(tsv_path=tsv_path, json_path=json_path)
             self._runs = {}
-            files = self.root.iterdir()
-            run_ids = set()
-            for file in files:  # type: ignore [assignment]
-                try:
-                    run_ids.add(
-                        get_entity_from_file(
-                            file,  # type: ignore [arg-type]
-                            "run",
-                        )["run"]
-                    )
-                except KeyError:
-                    continue
-            for run_id in run_ids:
-                self._runs.update(
-                    {
-                        run_id: MotionRun(
-                            run_id=int(run_id),
-                            base_path=self.root,
-                            acquisition=self,
-                            channels=channels,
-                        )
-                    }
-                )
 
-            # If no runs are found, add a default one
-            if not self._runs:
-                self._runs.update(
-                    {
-                        "run-0": MotionRun(
-                            run_id=0,
-                            base_path=self.root,
-                            acquisition=self,
-                            channels=channels,
-                            virtual_entity=True,
-                        )
-                    }
+            run_entities = get_next_entity_ids(
+                self.root, "run", self.get_top_level_entities()
+            )
+            for key, value in run_entities.items():
+                entities = self.get_top_level_entities()
+                entities.append(key)
+                _, json_path = get_tsv_json_files(self.root, "*_motion", entities)
+
+                if json_path:
+                    data = parse_json_sidecar(
+                        json_path, MOTION_SCHEMAS, string_manipulation=to_snakecase
+                    )
+
+                self._runs[key] = MotionRun(
+                    base_path=self.root,
+                    run_id=int(key.removeprefix("run-")),
+                    virtual_entity=value,
+                    acquisition=self,
+                    **data.pop("rest", {}),
                 )
 
         return self._runs
@@ -809,9 +800,8 @@ class TrackSys(Entity):
         Directory containing files for the tracking system.
     tracking_system_id : str
         BIDS tracking-system entity label, typically ``tracksys-<label>``.
-    motion_description : dict | None, optional
-        Parsed motion sidecar content inherited by acquisitions when explicit
-        acquisition-level JSON sidecars are absent.
+    task : MotionTask
+        Top level Task object.
     virtual_entity : bool
         Parameter to distinguish virtual and real entities.
     **kwargs : dict | Hardware | Institution | MotionTask | MutableSequence
@@ -852,9 +842,9 @@ class TrackSys(Entity):
         self,
         base_path: os.PathLike | str,
         tracking_system_id: str,
-        motion_description: dict | None = None,
+        task: "MotionTask",
         virtual_entity: bool = False,
-        **kwargs: "dict | Hardware | Institution | MotionTask | MutableSequence",
+        **kwargs: "dict | Hardware | Institution | MutableSequence",
     ) -> None:
         super().__init__(
             _entity_id=tracking_system_id,
@@ -863,18 +853,13 @@ class TrackSys(Entity):
         )
         self._hardware: Hardware | None = None
         self._institution: Institution | None = None
-        self._motion_description: dict = (
-            motion_description if motion_description else {}
-        )
 
         self.tracking_system_id: str = self._entity_id
-        self.tracking_system_name: str | None = self._motion_description.pop(
-            "TrackingSystemName", None
-        )
+        self.tracking_system_name: str | None = None
 
         self.root: pathlib.Path = pathlib.Path(base_path)
 
-        self._task: MotionTask | None = None
+        self._task: MotionTask | None = task
 
         self._acquisitions: dict[str, MotionAcquisition] | None = None
 
@@ -948,62 +933,30 @@ class TrackSys(Entity):
         """Get acquisitions associated with the tracking system."""
         if not self._acquisitions:
             self._acquisitions = {}
-            files = self.root.iterdir()
-            acquisition_ids = set()
-            for file in files:
-                try:
-                    acquisition_ids.add(
-                        get_entity_from_file(
-                            file,
-                            "acq",
-                        )["acq"]
-                    )
-                except KeyError:
-                    continue
-            for acquisition_id in acquisition_ids:
-                _, json_path = get_tsv_json_files(
-                    self.root,
-                    f"*{self.tracking_system_id}_acq-{acquisition_id}_*_motion",
-                )
+
+            acquisition_entities = get_next_entity_ids(
+                self.root, "acq", self.get_top_level_entities()
+            )
+            for key, value in acquisition_entities.items():
+                entities = self.get_top_level_entities()
+                entities.append(key)
+                _, json_path = get_tsv_json_files(self.root, "*_motion", entities)
 
                 if json_path:
-                    data = parse_motion_json_sidecar(json_path)
-                    acquisition_description = data["motion"]
-                    sampling_frequency = acquisition_description.pop(
-                        "SamplingFrequency"
+                    data = parse_json_sidecar(
+                        json_path, MOTION_SCHEMAS, string_manipulation=to_snakecase
                     )
-                    self._acquisitions.update(
-                        {
-                            "acq-" + acquisition_id: MotionAcquisition(
-                                base_path=self.root,
-                                acquisition_id="acq-" + acquisition_id,
-                                tracking_system=self,
-                                sampling_frequency=sampling_frequency,
-                                **acquisition_description,
-                            )
-                        }
-                    )
-                elif not get_settings_value("IGNORE_NOT_IMPLEMENTED"):
-                    raise NotImplementedError  # TODO: implement
-
-            # If no acquisitions are found, add a default one from
-            # the motion description
-            if not self._acquisitions:
                 self._acquisitions.update(
                     {
-                        "acq-00": MotionAcquisition(
-                            acquisition_id="acq-00",
+                        key: MotionAcquisition(
                             base_path=self.root,
+                            acquisition_id=key,
+                            virtual_entity=value,
                             tracking_system=self,
-                            sampling_frequency=self._motion_description.pop(
-                                "SamplingFrequency"
-                            ),  # FIXME: dict entry can be None
-                            virtual_entity=True,
-                            **self._motion_description,
+                            **data.pop("acquisition", None),
                         )
                     }
                 )
-
         return self._acquisitions
 
     @acquisitions.setter
@@ -1071,6 +1024,8 @@ class MotionTask(BaseTask):
         Root directory containing task-specific motion files.
     task_name : str
         BIDS task label used to resolve files such as ``task-<label>``.
+    datatype : Datatype
+        Top level Datatype object.
     **kwargs : Any
         Optional inherited task metadata and linked tracking-system objects.
 
@@ -1101,12 +1056,20 @@ class MotionTask(BaseTask):
     """
 
     def __init__(
-        self, base_path: os.PathLike | str, task_name: str, **kwargs: Any
+        self,
+        base_path: os.PathLike | str,
+        task_name: str,
+        datatype: "Datatype",
+        **kwargs: Any,
     ) -> None:
         self._tracking_systems: dict[str, TrackSys] | None = None
 
         super().__init__(
-            base_path=base_path, task_name=task_name, virtual_entity=False, **kwargs
+            base_path=base_path,
+            task_name=task_name,
+            virtual_entity=False,
+            datatype=datatype,
+            **kwargs,
         )
 
     @property
@@ -1115,48 +1078,28 @@ class MotionTask(BaseTask):
         """Get tracking systems associated with the motion task."""
         if not self._tracking_systems:
             self._tracking_systems = {}
-            files = list(self.root.glob(f"*_{self.task_id}_*"))
-            tracking_systems_ids = set()
-            for file in files:
-                try:
-                    tracking_systems_ids.add(
-                        get_entity_from_file(
-                            file,
-                            "tracksys",
-                        )["tracksys"]
-                    )
-                except KeyError:
-                    continue
-            for tracking_system_id in tracking_systems_ids:
-                _, json_path = get_tsv_json_files(
-                    self.root, f"*tracksys-{tracking_system_id}*_motion"
-                )
+
+            tracking_systems_entities = get_next_entity_ids(
+                self.root, "tracksys", self.get_top_level_entities()
+            )
+            for key, value in tracking_systems_entities.items():
+                entities = self.get_top_level_entities()
+                entities.append(key)
+                _, json_path = get_tsv_json_files(self.root, "*_motion", entities)
 
                 if json_path:
-                    data = parse_motion_json_sidecar(json_path)
-                    motion_description = data["motion"]  # FIXME: can be None
-                    hardware_description = data["hardware"]  # FIXME: can be None
-                    institution_description = data["institution"]  # FIXME: can be None
-                    self._tracking_systems.update(
-                        {
-                            "tracksys-" + tracking_system_id: TrackSys(
-                                tracking_system_id="tracksys-" + tracking_system_id,
-                                base_path=self.root,
-                                task=self,
-                                hardware=hardware_description,
-                                institution=institution_description,
-                                motion_description=motion_description,
-                            )
-                        }
+                    data = parse_json_sidecar(
+                        json_path, MOTION_SCHEMAS, string_manipulation=to_snakecase
                     )
-                elif not get_settings_value("IGNORE_NOT_IMPLEMENTED"):
-                    raise NotImplementedError  # TODO: implement
-
-            if not self._tracking_systems:
-                pass
-                # raise ..
-                # TODO: If no tracking systems are found raise Error
-
+                    self._tracking_systems[key] = TrackSys(
+                        tracking_system_id=key,
+                        base_path=self.root,
+                        task=self,
+                        virtual_entity=value,
+                        hardware=Hardware(**data["hardware"]),
+                        institution=Institution(**data["institution"]),
+                        **data.pop("tracksys", {}),
+                    )
         return self._tracking_systems
 
     @tracking_systems.setter
@@ -1242,50 +1185,6 @@ class MotionTask(BaseTask):
                     write_json(motion_description, output_path_motion_description)
 
         write_entities(output_path, self.tracking_systems.values())
-
-
-def parse_motion_json_sidecar(sidecar_path: pathlib.Path) -> dict:
-    """
-    Split a motion JSON sidecar into task, hardware, institution, and motion blocks.
-
-    Parameters
-    ----------
-    sidecar_path : pathlib.Path
-        Path to the motion JSON sidecar.
-
-    Returns
-    -------
-    dict
-        Dictionary containing ``task``, ``hardware``, ``institution``, and
-        ``motion`` sub-dictionaries.
-
-    See Also
-    --------
-    :py:func:`parse_json_sidecar`
-        Generic function for parsing JSON sidecar files.
-    """
-    with sidecar_path.open("r", encoding="utf-8") as f:
-        data = json.load(f)
-        task_description = {}
-        hardware_description = {}
-        institution_description = {}
-        motion_description = {}
-        for key, value in data.items():
-            if re.match(r"^Task[A-Z].*|^Instructions", key):
-                task_description[key] = value
-            elif re.match(r"^Device[A-Z].*|^Manufacturer.*|^Software[A-Z].*", key):
-                hardware_description[key] = value
-            elif re.match(r"^Institution.*", key):
-                institution_description[key] = value
-            else:
-                motion_description[key] = value
-
-        return {
-            "task": task_description,
-            "hardware": hardware_description,
-            "institution": institution_description,
-            "motion": motion_description,
-        }
 
 
 def get_reference_frames(reference_frames_levels: dict) -> dict[str, ReferenceFrame]:
