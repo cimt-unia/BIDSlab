@@ -179,7 +179,7 @@ class Datatype:
                 for entry in value:
                     assert isinstance(entry, Mapping)  # for mypy
                     self._tasks.update(
-                        {entry.task_id: Task(base_path=self.root, **entry)}  # type: ignore[attr-defined]
+                        {entry["task_id"]: Task(base_path=self.root, **entry)}  # type: ignore[attr-defined]
                     )
             elif all(isinstance(entry, BaseTask) for entry in value):
                 self._tasks = {}
@@ -187,6 +187,8 @@ class Datatype:
                     assert isinstance(entry, BaseTask)  # for mypy
                     assert entry.task_id is not None
                     self._tasks.update({entry.task_id: entry})
+            else:
+                raise TypeError("Field `Tasks` must be a list of Task objects")
         else:
             raise TypeError("Field `Tasks` must be a list of Task objects")
 
