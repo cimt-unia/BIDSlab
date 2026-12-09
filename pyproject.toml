@@ -181,7 +181,8 @@ ignore = [
     "ASYNC",
     "D",
     "RUF029",
-    "S101"
+    "S101",
+    "S311",
 ]
 "tools/generate_requirements.py" = ["CPY001", "D"] # TODO: Remove
 

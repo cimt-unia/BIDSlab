@@ -8,6 +8,52 @@
 #  SPDX-License-Identifier: BSD-3-Clause
 
 
+class DataClippedWarning(Warning):
+    """
+    Warning raised when sample values are clipped to a representable range.
+
+    This warning is emitted when signal samples exceed the physical range of an
+    EDF or BDF channel and are therefore saturated at the digital limits during
+    writing.
+
+    See Also
+    --------
+    :py:func:`~bidslab.utils.edf.write_edf_data`
+        Writer that may emit this warning.
+
+    Examples
+    --------
+    >>> import warnings
+    >>> warnings.warn("Samples were clipped.", DataClippedWarning)
+    """
+
+    pass
+
+
+class AnnotationSignalMissingWarning(Warning):
+    """
+    Warning raised when no annotation signal is provided.
+
+    This warning is emitted when the writer detects that no annotation signal is
+    present in the provided signals, which is required for EDF+/BDF+ files.
+
+    See Also
+    --------
+    :py:func:`~bidslab.utils.edf.write_edf_data`
+        Writer that may emit this warning.
+
+    Examples
+    --------
+    >>> import warnings
+    >>> warnings.warn(
+    ...     "EDF+/BDF+ files need at least one annotation signal.",
+    ...     AnnotationSignalMissingWarning
+    ... )
+    """
+
+    pass
+
+
 class FieldEntryNotValidError(Exception):
     """
     Exception raised when an individual metadata value is semantically invalid.

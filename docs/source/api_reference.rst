@@ -134,6 +134,7 @@ The BIDSlab package follows a hierarchical organization:
     ├── settings.py                 # Configuration management
     └── utils/                      # Utility functions
         ├── helpers.py              # Data loading and transformation
+        ├── edf.py                  # EDF/BDF reading and writing
         ├── checks.py               # Validation functions
         ├── exceptions.py           # Custom exceptions
         ├── string_manipulation.p   # String transformations

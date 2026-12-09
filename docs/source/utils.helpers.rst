@@ -21,6 +21,7 @@ Module API
 Related Documentation
 ---------------------
 
+- :doc:`utils.edf` - Writing an reading of EDF/BDF files
 - :doc:`utils.checks` - Validation and constraint checking
 - :doc:`utils.string_manipulation` - String parsing utilities
 - :doc:`utils.dict_manipulation` - Dictionary manipulation utilities

@@ -11,6 +11,7 @@ Overview
 The utils subpackage includes:
 
 - **helpers** - Utility functions for data loading, parsing, and transformation
+- **edf** - Writer and reader for EDF, EDF+, BDF and BDF+ files
 - **checks** - Validation and constraint checking functions
 - **exceptions** - Custom exception classes for error handling
 - **string_manipulation** - String processing and formatting utilities
@@ -42,6 +43,7 @@ Module Organization
 
    utils.exceptions
    utils.helpers
+   utils.edf
    utils.checks
    utils.string_manipulation
    utils.dict_manipulation
