@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 from itertools import pairwise
-from typing import Literal
+from typing import Any, Literal
 from warnings import warn
 
 import numpy as np
@@ -28,6 +28,7 @@ __all__ = [
     "EdfPatient",
     "EdfRecording",
     "EdfSignal",
+    "read_edf_data",
     "write_edf_data",
 ]
 
@@ -1428,3 +1429,425 @@ def write_edf_data(
         handle.write(header)
         handle.write(np.ascontiguousarray(body, dtype=np.uint8).tobytes())
     return destination
+
+def _parse_record_onset(content: bytes) -> float:
+    """
+    Extract the onset of a data record from its first annotation signal.
+
+    Parameters
+    ----------
+    content : bytes
+        Raw bytes of the first annotation signal of one data record.
+
+    Returns
+    -------
+    float
+        Onset in seconds of the time-keeping annotation.
+
+    Raises
+    ------
+    ValueError
+        If the record does not start with a valid time-keeping annotation.
+    """
+    head = content.split(_DC4, 1)[0].split(b"\x15", 1)[0]
+    try:
+        return float(head.decode("ascii"))
+    except ValueError as err:
+        raise ValueError("Data record lacks a time-keeping annotation.") from err
+
+
+def _decode_tal(tal: bytes) -> tuple[Decimal, Decimal | None, list[str]]:
+    """
+    Decode a time-stamped annotation list.
+
+    Parameters
+    ----------
+    bytes
+        The encoded TAL excluding the terminating NUL byte.
+
+
+    Returns
+    -------
+    onset : decimal.Decimal
+        Onset in seconds.
+    duration : decimal.Decimal or None
+        Duration in seconds or None.
+    texts : list of str
+        Annotation texts. A single empty string yields a time-keeping TAL.
+    """
+    parts = tal.split(_DC4)
+    time = parts[0].split(b"\x15", 1)
+
+    texts = []
+    for part in parts[1:]:
+        try:
+            body = part.decode("utf-8")
+            if body:
+                texts.append(body)
+        except UnicodeDecodeError as err:
+            raise ValueError("TAL is not valid UTF-8.") from err
+
+    time = [t.decode("ascii") for t in time]
+    if time[0][0] not in ("+", "-"):
+        raise ValueError("TAL must start with '+' or '-' for the onset.")
+    onset = _to_decimal(float(time[0]), "Annotation onset")
+    duration = _to_decimal(float(time[1]), "Annotation duration") if len(time) > 1 else None
+    return onset, texts, duration
+
+
+def _parse_annotations(content: np.ndarray) -> list[list[EdfAnnotation]]:
+    """
+    Decode the raw bytes of the annotation signals into structured annotations.
+
+    Parameters
+    ----------
+    content : numpy.ndarray
+        ``uint8`` array of shape ``(n_records, samples * sample_bytes)``.
+
+    Returns
+    -------
+    list of list of EdfAnnotation
+        Annotations per data record. Each annotation is represented as an
+        EdfAnnotation object.
+    """
+    per_record: list[list[EdfAnnotation]] = []
+    for record in content:
+        record = record.tobytes().strip(b"\x00")
+        tals = record.split(_NUL)
+        annotations = []
+        for tal in tals:
+            annot = EdfAnnotation(*_decode_tal(tal))
+            if annot.descriptions:
+                annotations.append(annot)
+        per_record.append(annotations)
+    return per_record
+
+
+def _to_physical(
+    raw: np.ndarray,
+    samples: int,
+    sample_bytes: int,
+    digital: tuple[int, int],
+    physical: tuple[float, float],
+    label: str,
+) -> np.ndarray:
+    """
+    Decode the raw bytes of one signal into physical values.
+
+    Parameters
+    ----------
+    raw : numpy.ndarray
+        ``uint8`` array of shape ``(n_records, samples * sample_bytes)``.
+    samples : int
+        Samples per data record.
+    sample_bytes : int
+        Width of a sample in bytes (2 or 3).
+    digital : tuple of (int, int)
+        Digital minimum and maximum.
+    physical : tuple of (float, float)
+        Physical minimum and maximum.
+    label : str
+        Signal label used in error messages.
+
+    Returns
+    -------
+    numpy.ndarray
+        Physical values of shape ``(n_records, samples)``.
+
+    Raises
+    ------
+    ValueError
+        If the digital range is empty.
+    """
+    if digital[0] == digital[1]:
+        raise ValueError(f"Signal {label!r} has an empty digital range.")
+    chunk = raw.reshape(raw.shape[0], samples, sample_bytes).astype(np.int32)
+    value = chunk[..., 0] | (chunk[..., 1] << 8)
+    if sample_bytes == 3:
+        value |= chunk[..., 2] << 16
+        value = np.where(value >= 1 << 23, value - (1 << 24), value)
+    else:
+        value = np.where(value >= 1 << 15, value - (1 << 16), value)
+    scale = (physical[1] - physical[0]) / (digital[1] - digital[0])
+    return physical[0] + (value - digital[0]) * scale
+
+
+def _format_identification(text: str) -> EdfPatient | EdfRecording:
+    """
+    Convert a free-text identification field to a structured object.
+
+    Parameters
+    ----------
+    text : str
+        Free text of the patient or recording identification field.
+
+    Returns
+    -------
+    EdfPatient or EdfRecording
+        Structured representation of the identification field.
+    """
+    def _parse_fields(text: list[str]) -> tuple[str, str, str, str, list[str | None]]:
+        """
+        Split the text into a fixed number of fields plus a remainder.
+
+        Parameters
+        ----------
+        text: list of str
+            The text split into words.
+
+        Returns
+        -------
+        list of str
+            The extracted fields, with the last field containing the remainder
+            of the text.
+        """
+        n_fields = 4
+        if len(text) > n_fields:
+            extra_fields = [text[n_fields:]]
+        else:
+            extra_fields = []
+        return tuple(text[:n_fields] + extra_fields)
+
+    if text.startswith("Startdate"):
+        fields = _parse_fields(text.split()[1:])
+        return EdfRecording(*fields[1:4], additional=fields[4] if len(fields) > 4 else [])
+    fields = _parse_fields(text.split())
+    birthdate = dt.datetime.strptime(fields[2], "%d-%b-%Y").date()
+    return EdfPatient(*fields[0:2], birthdate, fields[3], fields[4] if len(fields) > 4 else [])
+
+
+def _parse_header(
+    raw: bytes,
+) -> tuple[dict[str, Any], list[EdfSignal]]:
+    """
+    Parse the fixed and signal-specific header of an EDF/BDF file.
+
+    Parameters
+    ----------
+    raw : bytes
+        Complete file content.
+
+    Returns
+    -------
+    tuple
+        A tuple containing the header information as a dictionary and the list of signal objects.
+
+    Raises
+    ------
+    ValueError
+        If the header is too short, malformed or inconsistent.
+    """
+    if len(raw) < 256:
+        raise ValueError("File is too short to contain an EDF/BDF header.")
+    try:
+        version = raw[0:8]
+        patient = raw[8:88].decode("ascii").strip()
+        recording = raw[88:168].decode("ascii").strip()
+        start_date = raw[168:176].decode("ascii").strip()
+        start_time = raw[176:184].decode("ascii").strip()
+        header_bytes = int(raw[184:192])
+        reserved = raw[192:236].decode("ascii").strip()
+        n_records = int(raw[236:244])
+        duration = Decimal(raw[244:252].decode("ascii").strip())
+        n_signals = int(raw[252:256])
+    except (ValueError, ArithmeticError) as err:
+        raise ValueError("Malformed EDF/BDF header.") from err
+    if len(raw) < header_bytes or header_bytes != 256 * (1 + n_signals):
+        raise ValueError("Header size is inconsistent with the number of signals.")
+
+    pos, fields = 256, []
+    for width in (16, 80, 8, 8, 8, 8, 8, 80, 8, 32):
+        fields.append(
+            [
+                raw[pos + i * width : pos + (i + 1) * width].decode("ascii").strip()
+                for i in range(n_signals)
+            ]
+        )
+        pos += n_signals * width
+
+    patient = _format_identification(patient)
+    recording = _format_identification(recording)
+    header = {
+            "version": version,
+            "patient": patient,
+            "recording": recording,
+            "startdate": dt.datetime.strptime(start_date, "%d.%m.%y").date(),
+            "starttime": dt.datetime.strptime(start_time, "%H.%M.%S").time(),
+            "header_bytes": header_bytes,
+            "reserved": reserved,
+            "n_records": n_records,
+            "duration": duration,
+            "n_signals": n_signals,
+        }
+    signals = [EdfSignal(
+        label=fields[0][i],
+        transducer=fields[1][i],
+        physical_dimension=fields[2][i],
+        physical_min=float(fields[3][i]),
+        physical_max=float(fields[4][i]),
+        digital_min=int(fields[5][i]),
+        digital_max=int(fields[6][i]),
+        prefilter=fields[7][i],
+        sample_frequency=(int(fields[8][i]) / float(duration)),
+        data=None,
+    ) for i in range(n_signals)]
+    return header, signals
+
+
+def read_edf_data(path: os.PathLike | str) -> dict[str, Any]:
+    """
+    Read the ordinary signals of an EDF, EDF+, BDF or BDF+ file.
+
+    The format is detected from the header: a leading ``0xFF`` byte marks BDF
+    (24-bit samples), otherwise 16-bit EDF is assumed. Samples are converted to
+    physical values. Contiguous recordings are concatenated record by record. In
+    discontinuous recordings (``EDF+D``/``BDF+D``) every data record is placed on
+    the time axis according to its time-keeping annotation and gaps are filled with
+    ``NaN``; the time axis starts at the onset of the first record.
+
+    Parameters
+    ----------
+    path : os.PathLike or str
+        Path to the file.
+
+    Returns
+    -------
+    dict
+        A dictionary containing the following keys:
+        - "patient": The patient ID.
+        - "recording": The recording ID.
+        - "start": The start time of the recording.
+        - "duration": The duration of the recording.
+        - "signals": A list of EdfSignal objects.
+        - "annotations": A list of annotation objects.
+
+    Raises
+    ------
+    ValueError
+        If the header is malformed, the file is truncated, or a discontinuous
+        recording lacks time-keeping annotations.
+    OSError
+        If the file cannot be read.
+
+    See Also
+    --------
+    :py:func:`~bidslab.utils.edf.write_edf_data`
+        Write signals to an EDF/BDF file.
+    :py:func:`~bidslab.utils.helpers.load_edf_data`
+        High-level loader built on this function.
+
+    Notes
+    -----
+    A data record count of ``-1`` (unknown) is inferred from the file size. Signals
+    without a valid digital or physical range are rejected.
+
+    Examples
+    --------
+    >>> labels, data = read_edf_data("recording.bdf")  # doctest: +SKIP
+    >>> len(labels) == len(data)  # doctest: +SKIP
+    True
+    """
+    raw = pathlib.Path(path).read_bytes()
+    header, signals = _parse_header(raw)
+    if header["version"] == b"0       ":
+        sample_bytes = 2
+    elif header["version"] == b"\xffBIOSEMI":
+        sample_bytes = 3
+    else:
+        raise ValueError(f"Unsupported file version {header['version']!r}.")
+    n_records = header["n_records"]
+    reserved = header["reserved"]
+    duration = header["duration"]
+    spr = [int(s.sample_frequency * float(duration)) for s in signals]
+    labels = [s.label for s in signals]
+    dmin = [s.digital_min for s in signals]
+    dmax = [s.digital_max for s in signals]
+    pmin = [s.physical_min for s in signals]
+    pmax = [s.physical_max for s in signals]
+    record_size = int(sum(spr) * sample_bytes)
+    header_bytes = 256 * (1 + len(labels))
+    if record_size == 0:
+        raise ValueError("Data records contain no samples.")
+    if n_records < 0:
+        n_records = (len(raw) - header_bytes) // record_size
+    if len(raw) - header_bytes < n_records * record_size:
+        raise ValueError("File is truncated: fewer data records than declared.")
+
+    body = np.frombuffer(
+        raw, dtype=np.uint8, count=n_records * record_size, offset=header_bytes
+    ).reshape(n_records, record_size)
+    offsets = np.concatenate([[0], np.cumsum(spr)]) * sample_bytes
+    annotation_signal_indices = [
+        i
+        for i, label in enumerate(labels)
+        if label in ("EDF Annotations", "BDF Annotations")
+    ]
+    if len(annotation_signal_indices) > 1:
+        raise ValueError("Multiple annotation signals are not supported by the"
+                         "EDF+ or BDF+ format.")
+    if len(annotation_signal_indices) == 1:
+        annotation_signal = signals[annotation_signal_indices[0]]
+
+    placement = np.arange(n_records, dtype=np.float64) * float(duration)
+    discontinuous = "+D" in reserved and bool(annotation_signal_indices)
+    if discontinuous:
+        first = annotation_signal_indices[0]
+        placement = np.array(
+            [
+                _parse_record_onset(bytes(body[r, offsets[first] : offsets[first + 1]]))
+                for r in range(n_records)
+            ]
+        )
+        placement -= placement[0] if n_records else 0.0
+
+    annotations_out = []
+    signals_out = []
+    for i in range(len(labels)):
+        if i in annotation_signal_indices:
+            annotations_out = _parse_annotations(
+                body[:, offsets[i] : offsets[i + 1]]
+            )
+            continue
+        physical = _to_physical(
+            body[:, offsets[i] : offsets[i + 1]],
+            spr[i],
+            sample_bytes,
+            (int(dmin[i]), int(dmax[i])),
+            (float(pmin[i]), float(pmax[i])),
+            labels[i],
+        )
+
+        if discontinuous:
+            fs = spr[i] / float(duration)
+            starts = np.rint(placement * fs).astype(np.int64)
+            total = int(starts[-1]) + spr[i] if n_records else 0
+            series = np.full(total, np.nan)
+            for r in range(n_records):
+                series[starts[r] : starts[r] + spr[i]] = physical[r]
+        else:
+            series = physical.reshape(-1)
+        if signals[i].label is not labels[i]:
+            raise ValueError(
+                f"Signal label {signals[i].label!r} does not match header label {labels[i]!r}."
+            )
+        signals_out.append(EdfSignal(
+            label=signals[i].label,
+            transducer=signals[i].transducer,
+            physical_dimension=signals[i].physical_dimension,
+            physical_min=signals[i].physical_min,
+            physical_max=signals[i].physical_max,
+            digital_min=signals[i].digital_min,
+            digital_max=signals[i].digital_max,
+            prefilter=signals[i].prefilter,
+            sample_frequency=signals[i].sample_frequency,
+            data=series.astype(np.float64)
+        ))
+    return {
+        "patient": header["patient"],
+        "recording": header["recording"],
+        "start": dt.datetime.combine(header["startdate"], header["starttime"]),
+        "duration": float(header["duration"]),
+        "signals": signals_out,
+        "annotations": annotations_out
+    }
+
