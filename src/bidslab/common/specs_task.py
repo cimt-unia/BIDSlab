@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from bidslab.common.base import BaseTask
 from bidslab.common.specs_misc import Acquisition
 from bidslab.settings import get_settings_value
-from bidslab.utils.helpers import get_entity_from_file
+from bidslab.utils.helpers import get_next_entity_ids
 
 if TYPE_CHECKING:
     from bidslab.common.specs_datatype import Datatype
@@ -88,40 +88,16 @@ class Task(BaseTask):
         """Get acquisitions associated with the task."""
         if not self._acquisitions:
             self._acquisitions = {}
-            files = self.root.iterdir()
-            acquisition_labels = set()
-            for file in files:
-                try:
-                    acquisition_labels.add(
-                        get_entity_from_file(
-                            file,
-                            "acq",
-                        )["acq"]
-                    )
-                except KeyError:
-                    continue
-            for acquisition_label in acquisition_labels:
-                self._acquisitions.update(
-                    {
-                        "acq-" + acquisition_label: Acquisition(
-                            acquisition_id="acq-" + acquisition_label,
-                            base_path=self.root,
-                        )
-                    }
-                )
 
-            # If no acquisitions are found, add a default one
-            if not self._acquisitions:
-                self._acquisitions.update(
-                    {
-                        "acq-00": Acquisition(
-                            acquisition_id="acq-00",
-                            base_path=self.root,
-                            virtual_entity=True,
-                        )
-                    }
+            acquisition_entities = get_next_entity_ids(
+                self.root, "acq", self.get_top_level_entities()
+            )
+            for key, value in acquisition_entities.items():
+                self._acquisitions[key] = Acquisition(
+                    base_path=self.root,
+                    acquisition_id=key,
+                    virtual_entity=value,
                 )
-
         return self._acquisitions
 
     @acquisitions.setter

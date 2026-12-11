@@ -13,10 +13,8 @@ functions for parsing EEG sidecars and tabular metadata.
 #
 #  SPDX-License-Identifier: BSD-3-Clause
 
-import json
 import os
 import pathlib
-import re
 from collections.abc import Mapping, MutableMapping, MutableSequence, Sequence
 from dataclasses import asdict, dataclass
 from typing import (
@@ -27,7 +25,7 @@ from warnings import warn
 
 import pandas as pd
 
-from bidslab.common.base import BaseAcquisition, BaseTask, check_entity_mismatch
+from bidslab.common.base import BaseAcquisition, BaseTask
 from bidslab.common.specs_misc import (
     Column,
     Entity,
@@ -43,16 +41,15 @@ from bidslab.utils.dict_manipulation import ManipulateKeysOption, clean_dict
 from bidslab.utils.exceptions import (
     FieldEntryNotValidError,
     FieldMissingError,
-    FileNotFoundWarning,
     TopLevelEntityNotLinkedWarning,
 )
 from bidslab.utils.helpers import (
     add_object_to_sequence,
     append_path,
     copy_file,
-    get_edf_json_files,
-    get_entity_from_file,
-    get_tsv_json_files,
+    get_files,
+    get_json_files,
+    get_next_entity_ids,
     load_edf_data,
     parse_descriptive_tsv,
     parse_json_sidecar,
@@ -86,6 +83,30 @@ IEEG_CHANNEL_TYPE_ALLOWED_FIELD_ENTRIES = {
     "DAC",
     "REF",
     "OTHER",
+}
+
+
+IEEG_SCHEMAS = {
+    "task": {
+        "task_name",
+        "task_description",
+        "instructions",
+        "cog_atlas_id",
+        "cog_po_id",
+    },
+    "hardware": {
+        "manufacturer",
+        "manufacturers_model_name",
+        "software_versions",
+        "device_serial_number",
+        "electrode_manufacturer",
+        "electrode_manufacturers_model_name",
+    },
+    "institution": {
+        "institution_name",
+        "institution_address",
+        "institutional_department_name",
+    },
 }
 
 
@@ -356,13 +377,6 @@ class IEEGSpace(Entity):
         virtual_entity: bool = False,
         **kwargs: Any,
     ):
-        description = kwargs.pop("_description", {})
-        if not isinstance(description, MutableMapping):
-            raise TypeError(
-                "Parameter type for argument `_description` must be MutableMapping"
-            )
-        self._description: MutableMapping = description
-
         super().__init__(space_id, "space", virtual_entity)
 
         self.root: pathlib.Path = pathlib.Path(base_path)
@@ -376,12 +390,6 @@ class IEEGSpace(Entity):
 
         # Try to set attributes from arguments
         set_attr_from_dict(self, kwargs)
-
-        self._update_description()
-
-        # Update values from self._description
-        if self._description:
-            self._electrodes = self._description.pop("electrodes", None)
 
     @property
     def run(self) -> "Run | None":
@@ -402,6 +410,14 @@ class IEEGSpace(Entity):
     def electrodes(self) -> MutableSequence[IEEGElectrode] | None:
         # numpydoc ignore=RT01
         """Return electrode definitions associated with the space."""
+        if self._electrodes is None:
+            tsv_path = get_files(
+                self.root, "tsv", "electrodes", self.get_top_level_entities()
+            )
+            json_path = get_json_files(
+                self.root, "electrodes", self.get_top_level_entities()
+            )
+            self._electrodes = get_ieeg_electrodes(tsv_path, json_path)
         return self._electrodes
 
     @electrodes.setter
@@ -425,27 +441,17 @@ class IEEGSpace(Entity):
         # numpydoc ignore=RT01
         """Return coordinate systems associated with the space."""
         if self._coordinate_system is None:
-            # load corrdsystems from files
-            entities = self.get_top_level_entities()
-
-            # get all possible files with _coordsystem.json
-            files_json = list(self.root.glob("*_coordsystem.json"))
-            filenames_json = [f.name for f in files_json]
-            file_entities_json = [
-                f.removesuffix("_coordsystem.json") for f in filenames_json
-            ]
-
-            # check for entity mismatches and use first one working
-            for file in file_entities_json:
-                if check_entity_mismatch(file, entities):
-                    # load .json file and save it
-                    data = parse_json_sidecar(self.root / (file + "_coordsystem.json"))
-                    data = clean_dict(data, string_manipulation=to_snakecase)
-                    self._coordinate_system = IEEGCoordinateSystem(
-                        name=self.space_id.removeprefix("space-"),
-                        **data,
-                    )
-                    return self._coordinate_system
+            json_path = get_json_files(
+                self.root, "coordsystem", self.get_top_level_entities()
+            )
+            if json_path is not None:
+                data = parse_json_sidecar(json_path, string_manipulation=to_snakecase)
+                self._coordinate_system = IEEGCoordinateSystem(
+                    name=self.space_id.removeprefix("space-"),
+                    ieeg_coordinate_system=data.pop("eeg_coordinate_system"),
+                    ieeg_coordinate_units=data.pop("eeg_coordinate_units"),
+                    **data,
+                )
 
         return self._coordinate_system
 
@@ -453,11 +459,6 @@ class IEEGSpace(Entity):
     def coordinate_system(self, value: IEEGCoordinateSystem) -> None:
         # numpydoc ignore=GL08
         self._coordinate_system = value
-
-    def _update_description(self) -> None:
-        """Refresh inherited description metadata for the run."""
-        file_name = f"*_{self.space_id}_*"
-        _update_description_data(self, file_name)
 
     def write(self, output_path: os.PathLike | str) -> None:
         """
@@ -568,7 +569,9 @@ class IEEGRun(Run):
     power_line_frequency : int | float | str,
         Frequency of the power grid at the geographical location of the instrument.
     software_filters : MutableMapping[str, Filter] | str,
-        Software filtering description stored in the EEG sidecar.
+        Software filtering description stored in the IEEG sidecar.
+    acquisition : IEEGAcquisition
+        Top level acquisition object.
     virtual_entity : bool
         Parameter to distinguish virtual and real entities.
     **kwargs : Any
@@ -593,6 +596,7 @@ class IEEGRun(Run):
         sampling_frequency: int | float,
         power_line_frequency: int | float | str,
         software_filters: MutableMapping[str, Filter] | str,
+        acquisition: "IEEGAcquisition",
         virtual_entity: bool = False,
         **kwargs: Any,
     ):
@@ -644,22 +648,10 @@ class IEEGRun(Run):
         self._data: pd.DataFrame | None = None
         self._events: Sequence[Event] | None = None
 
-        self._acquisition: IEEGAcquisition | None = None
+        self._acquisition: IEEGAcquisition | None = acquisition
 
         # Try to set attributes from arguments
         set_attr_from_dict(self, kwargs)
-
-        self._update_description()
-
-        # Update values from self._description
-        if self._description:
-            ieeg_description = self._description.pop("ieeg", {})
-            hardware_description = self._description.pop("hardware", {})
-            institution_description = self._description.pop("institution", {})
-            _ = self._description.pop("task", None)
-            set_attr_from_dict(self, {**ieeg_description})
-            self.hardware = hardware_description
-            self.institution = institution_description
 
     # def __repr__(self) -> str:
     #     return f"<Run id=run-{self.run_id}>"
@@ -670,44 +662,17 @@ class IEEGRun(Run):
         """Return spaces associated with the run."""
         if not self._spaces:
             self._spaces = {}
-            files = self.root.iterdir()
-            space_ids = set()
-            for file in files:
-                try:
-                    space_ids.add(
-                        get_entity_from_file(
-                            file,
-                            "space",
-                        )["space"]
-                    )
-                except KeyError:
-                    continue
-            for space_id in space_ids:
-                self._spaces.update(
-                    {
-                        "space-" + space_id: IEEGSpace(
-                            space_id="space-" + space_id,
-                            base_path=self.root,
-                            run=self,
-                            electrodes=self._description.get("electrodes", None),
-                        )
-                    }
-                )
 
-            # If no spaces are found, add a default one
-            if not self._spaces:
-                self._spaces.update(
-                    {
-                        "space-00": IEEGSpace(
-                            space_id="space-00",
-                            base_path=self.root,
-                            run=self,
-                            virtual_entity=True,
-                            electrodes=self._description.get("electrodes", None),
-                        )
-                    }
+            space_entities = get_next_entity_ids(
+                self.root, "space", self.get_top_level_entities()
+            )
+            for key, value in space_entities.items():
+                self._spaces[key] = IEEGSpace(
+                    base_path=self.root,
+                    space_id=key,
+                    virtual_entity=value,
+                    run=self,
                 )
-
         return self._spaces
 
     @spaces.setter
@@ -757,6 +722,14 @@ class IEEGRun(Run):
     def channels(self) -> MutableSequence[IEEGChannel] | None:
         # numpydoc ignore=RT01
         """Return channel definitions associated with the run."""
+        if self._channels is None:
+            tsv_path = get_files(
+                self.root, "tsv", "channels", self.get_top_level_entities()
+            )
+            json_path = get_json_files(
+                self.root, "channels", self.get_top_level_entities()
+            )
+            self._channels = get_ieeg_channels(tsv_path, json_path)
         return self._channels
 
     @channels.setter
@@ -774,31 +747,27 @@ class IEEGRun(Run):
             raise TypeError("Field `Channels` must be a list of IEEGChannel object")
 
     @property
-    def data(self) -> pd.DataFrame:
+    def data(self) -> pd.DataFrame | None:
         # numpydoc ignore=RT01
         """Load or return cached IEEG sample data."""
         if self._data is None:
-            file_name = "*"
-            if self.acquisition is not None:
-                file_name = f"{self.acquisition.task.task_id}*"
-                file_name += (
-                    f"_{self.acquisition.acquisition_id}"
-                    if not self.acquisition._virtual_entity
-                    else ""
-                )
-            file_name += f"_{self.run_id}" if not self._virtual_entity else ""
-            edf_path, _ = get_edf_json_files(
-                self.root,
-                file_name + "_eeg",
+            edf_path = get_files(
+                self.root, "edf", "ieeg", self.get_top_level_entities()
             )
-            data_frame = load_edf_data(path=edf_path)
-            column_names = {}
-            if self.channels is not None:
-                for channel_number, channel in enumerate(self.channels):
-                    column_names[channel_number] = channel.name
-            data_frame.rename(columns=column_names, inplace=True)
 
-            self._data = data_frame
+            if edf_path is None:
+                edf_path = get_files(
+                    self.root, "bdf", "ieeg", self.get_top_level_entities()
+                )
+            if edf_path is not None:
+                data_frame = load_edf_data(path=edf_path)
+                column_names = {}
+                if self.channels is not None:
+                    for channel_number, channel in enumerate(self.channels):
+                        column_names[channel_number] = channel.name
+                data_frame.rename(columns=column_names, inplace=True)
+
+                self._data = data_frame
 
         return self._data
 
@@ -820,11 +789,6 @@ class IEEGRun(Run):
     def events(self, value: Sequence[Event]) -> None:
         # numpydoc ignore=GL08
         self._events = value
-
-    def _update_description(self) -> None:
-        """Refresh inherited description metadata for the run."""
-        file_name = f"*_{self.run_id}_*"
-        _update_description_data(self, file_name)
 
     def write(self, output_path: os.PathLike | str) -> None:
         """
@@ -963,6 +927,8 @@ class IEEGAcquisition(BaseAcquisition):
         Directory containing acquisition-level EEG files.
     acquisition_id : str
         BIDS acquisition label, usually ``acq-<label>``.
+    task : IEEGTask
+        Top level task entity.
     virtual_entity : bool
         Parameter to distinguish virtual and real entities.
     **kwargs : Any
@@ -1002,25 +968,17 @@ class IEEGAcquisition(BaseAcquisition):
         self,
         base_path: os.PathLike | str,
         acquisition_id: str,
+        task: "IEEGTask",
         virtual_entity: bool = False,
         **kwargs: Any,
     ):
-        description = kwargs.pop("_description", {})
-        if not isinstance(description, MutableMapping):
-            raise TypeError(
-                "Parameter type for argument `_description` must be MutableMapping"
-            )
-        self._description: MutableMapping = description
-
         super().__init__(
             base_path=base_path,
             acquisition_id=acquisition_id,
             virtual_entity=virtual_entity,
         )
 
-        self._task: IEEGTask | None = None
-
-        self._update_description()
+        self._task: IEEGTask | None = task
 
         set_attr_from_dict(self, kwargs)
 
@@ -1029,59 +987,29 @@ class IEEGAcquisition(BaseAcquisition):
         # numpydoc ignore=RT01
         """Return runs associated with the acquisition."""
         if not self._runs:
-            assert self.task is not None
-            file_name = f"*{self.task.task_id}"
-            file_name += f"_{self.acquisition_id}" if not self._virtual_entity else ""
-
             self._runs = {}
-            files = self.root.iterdir()
-            run_ids = set()
-            for file in files:
-                try:
-                    run_ids.add(
-                        get_entity_from_file(
-                            file,
-                            "run",
-                        )["run"]
+            run_entities = get_next_entity_ids(
+                self.root, "run", self.get_top_level_entities()
+            )
+            for key, value in run_entities.items():
+                entities = self.get_top_level_entities()
+                entities.append(key)
+                run_json_path = get_json_files(self.root, "eeg", entities)
+                if run_json_path is not None:
+                    run_json_content = parse_json_sidecar(
+                        run_json_path,
+                        schemas=IEEG_SCHEMAS,
+                        string_manipulation=to_snakecase,
                     )
-                except KeyError:
-                    continue
-            for run_id in run_ids:
-                self._runs.update(
-                    {
-                        "run-" + run_id: IEEGRun(
-                            run_id=int(run_id),
-                            base_path=self.root,
-                            acquisition=self,
-                            hardware=self._description.get("hardware", None),
-                            institution=self._description.get("institution", None),
-                            channels=get_ieeg_channels(
-                                *get_tsv_json_files(
-                                    self.root,
-                                    file_name + f"_run-{run_id}_channels",
-                                )
-                            ),
-                            electrodes=self._description.get("electrodes", None),
-                            **self._description.get("ieeg", None),
-                        )
-                    }
-                )
-
-            # If no runs are found, add a default one
-            if not self._runs:
-                self._runs.update(
-                    {
-                        "run-0": IEEGRun(
-                            run_id=0,
-                            base_path=self.root,
-                            acquisition=self,
-                            _description=self._description,
-                            virtual_entity=True,
-                            **self._description.get("ieeg", {}),
-                        )
-                    }
-                )
-
+                    self._runs[key] = IEEGRun(
+                        base_path=self.root,
+                        run_id=int(key.removeprefix("run-")),
+                        acquisition=self,
+                        virtual_entity=value,
+                        **run_json_content["rest"],
+                        hardware=IEEGHardware(**run_json_content["hardware"]),
+                        institution=Institution(**run_json_content["institution"]),
+                    )
         return self._runs
 
     @runs.setter
@@ -1098,10 +1026,14 @@ class IEEGAcquisition(BaseAcquisition):
                                 base_path=self.root,
                                 run_id=v,
                                 acquisition=self,
-                                **self._description,
+                                ieeg_reference="",
+                                sampling_frequency=0,
+                                power_line_frequency=0,
+                                software_filters="",
                             )
                         }
                     )
+                    warn("Run created with dummy data")
             if all(isinstance(v, IEEGRun) for v in value):
                 self._runs = {}
                 for v in value:
@@ -1131,16 +1063,6 @@ class IEEGAcquisition(BaseAcquisition):
         # numpydoc ignore=GL08
         self._task = value
 
-    def _update_description(self) -> None:
-        """Refresh inherited description metadata for the acquisition."""
-        file_name = f"*_{self.acquisition_id}_*_"
-        if self._virtual_entity:
-            assert self.task is not None
-            file_name = f"*_{self.task.task_id}_*"
-        else:
-            file_name = f"*_{self.acquisition_id}_*"
-        _update_description_data(self, file_name)
-
     def get_top_level_entities(self) -> list[str | Any]:
         """
         Method to get all top level entities.
@@ -1166,8 +1088,10 @@ class IEEGTask(BaseTask):
         Root directory containing task-specific EEG files.
     task_name : str
         BIDS task label used to resolve files such as ``task-<label>``.
-    **kwargs : str | Datatype | MutableSequence | MutableMapping
-        Optional task metadata, datatype information, inherited description
+    datatype : Datatype
+        Top level Datatype object.
+    **kwargs : str | MutableSequence | MutableMapping
+        Optional task metadata, inherited description
         blocks, and acquisition objects.
 
     Raises
@@ -1195,17 +1119,15 @@ class IEEGTask(BaseTask):
         self,
         base_path: os.PathLike | str,
         task_name: str,
+        datatype: "Datatype",
         **kwargs: "str | Datatype | MutableSequence | MutableMapping",
     ) -> None:
-        description = kwargs.pop("_description", {})
-        if not isinstance(description, MutableMapping):
-            raise TypeError(
-                "Parameter type for argument `_description` must be MutableMapping"
-            )
-        self._description: MutableMapping = description
-
         super().__init__(
-            base_path=base_path, task_name=task_name, virtual_entity=False, **kwargs
+            base_path=base_path,
+            task_name=task_name,
+            virtual_entity=False,
+            datatype=datatype,
+            **kwargs,
         )
 
         self.cog_atlas_id: str | None = None
@@ -1221,42 +1143,16 @@ class IEEGTask(BaseTask):
         """Return acquisitions discovered for the EEG task."""
         if not self._acquisitions:
             self._acquisitions = {}
-            files = self.root.iterdir()
-            acquisition_labels = set()
-            for file in files:
-                try:
-                    acquisition_labels.add(
-                        get_entity_from_file(
-                            file,
-                            "acq",
-                        )["acq"]
-                    )
-                except KeyError:
-                    continue
-            for acquisition_label in acquisition_labels:
-                self._acquisitions.update(
-                    {
-                        "acq-" + acquisition_label: IEEGAcquisition(
-                            acquisition_id="acq-" + acquisition_label,
-                            base_path=self.root,
-                            task=self,
-                            _description=self._description,
-                        )
-                    }
-                )
 
-            # If no acquisitions are found, add a default one
-            if not self._acquisitions:
-                self._acquisitions.update(
-                    {
-                        "acq-00": IEEGAcquisition(
-                            acquisition_id="acq-00",
-                            base_path=self.root,
-                            task=self,
-                            _description=self._description,
-                            virtual_entity=True,
-                        )
-                    }
+            acquisition_entities = get_next_entity_ids(
+                self.root, "acq", self.get_top_level_entities()
+            )
+            for key, value in acquisition_entities.items():
+                self._acquisitions[key] = IEEGAcquisition(
+                    base_path=self.root,
+                    acquisition_id=key,
+                    task=self,
+                    virtual_entity=value,
                 )
 
         return self._acquisitions
@@ -1277,7 +1173,6 @@ class IEEGTask(BaseTask):
                                 acquisition_id=entry,
                                 base_path=self.root,
                                 task=self,
-                                _description=self._description,
                             )
                         }
                     )
@@ -1304,50 +1199,9 @@ class IEEGTask(BaseTask):
         write_entities(output_path, self.acquisitions.values())
 
 
-def parse_ieeg_json_sidecar(sidecar_path: pathlib.Path) -> dict:
-    """
-    Split an IEEG JSON sidecar into task, hardware, institution, and EEG blocks.
-
-    Parameters
-    ----------
-    sidecar_path : pathlib.Path
-        Path to an IEEG JSON sidecar file.
-
-    Returns
-    -------
-    dict
-        Grouped metadata blocks keyed by ``task``, ``hardware``,
-        ``institution``, and ``ieeg``.
-    """
-    with sidecar_path.open("r", encoding="utf-8") as f:
-        data = json.load(f)
-        task_description = {}
-        hardware_description = {}
-        institution_description = {}
-        eeg_description = {}
-        for key, value in data.items():
-            if re.match(r"^Task[A-Z].*|^Instructions|^Cog[A-Z].*", key):
-                task_description[key] = value
-            elif re.match(
-                r"^Device[A-Z].*|^(Electrode)?Manufacturer.*|^SoftwareVersions", key
-            ):
-                hardware_description[key] = value
-            elif re.match(r"^Institution.*", key):
-                institution_description[key] = value
-            else:
-                eeg_description[key] = value
-
-        return {
-            "task": task_description,
-            "hardware": hardware_description,
-            "institution": institution_description,
-            "ieeg": eeg_description,
-        }
-
-
 def get_ieeg_channels(
     tsv_path: pathlib.Path | None,
-    json_path: pathlib.Path | None,
+    json_path: pathlib.Path | Sequence[pathlib.Path] | None,
 ) -> MutableSequence[IEEGChannel]:
     """
     Build IEEG channel objects from BIDS channel TSV/JSON files.
@@ -1406,7 +1260,7 @@ def get_ieeg_channels(
 
 def get_ieeg_electrodes(
     tsv_path: pathlib.Path | None,
-    json_path: pathlib.Path | None,
+    json_path: pathlib.Path | Sequence[pathlib.Path] | None,
 ) -> MutableSequence[IEEGElectrode]:
     """
     Build IEEG electrode objects from BIDS electrode TSV/JSON files.
@@ -1461,57 +1315,3 @@ def get_ieeg_electrodes(
             )
 
     return eeg_electrodes
-
-
-def _update_description_data(
-    cls: IEEGRun | IEEGAcquisition | IEEGSpace, file_name: str
-) -> None:
-    """
-    Update inherited EEG metadata from nearby sidecars.
-
-    Parameters
-    ----------
-    cls : EEGRun or EEGAcquisition
-        Object whose ``_description`` mapping should be updated.
-    file_name : str
-        Filename glob stem used to locate relevant sidecars.
-    """
-    _, json_path = get_tsv_json_files(cls.root, file_name + "ieeg")
-
-    if json_path:
-        if not cls._description:
-            data = parse_ieeg_json_sidecar(json_path)
-            data_clean = clean_dict(
-                data,
-                skip_keys_to_manipulate=ManipulateKeysOption.ALL_KEYS_MANIPULATE,
-                string_manipulation=to_snakecase,
-            )
-            cls._description = data_clean
-        else:
-            data = parse_ieeg_json_sidecar(json_path)
-            data_clean = clean_dict(
-                data,
-                skip_keys_to_manipulate=ManipulateKeysOption.ALL_KEYS_MANIPULATE,
-                string_manipulation=to_snakecase,
-            )
-            cls._description.update(data_clean)
-    else:
-        warn(
-            f"No iEEG JSON sidecar file found for {cls._entity_name} {cls._entity_id}"
-            f" in {cls.root}",
-            FileNotFoundWarning,
-        )
-
-    tsv_path, json_path = get_tsv_json_files(cls.root, file_name + "electrodes")
-    if tsv_path:
-        electrodes = {"electrodes": get_ieeg_electrodes(tsv_path, json_path)}
-        if not cls._description:
-            cls._description = electrodes
-        else:
-            cls._description.update(electrodes)
-    else:
-        warn(
-            f"No iEEG electrodes TSV and JSON sidecar file found for {cls._entity_name}"
-            f" {cls._entity_id} in {cls.root}",
-            FileNotFoundWarning,
-        )
