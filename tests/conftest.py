@@ -335,12 +335,18 @@ def edf_annotations_factory(request: pytest.FixtureRequest) -> Callable:
             annotations.append(
                 [
                     abk.utils.edf.EdfAnnotation(
-                        onset=Decimal(repr(onset))
-                        .quantize(onset_exponent, rounding=ROUND_DOWN)
-                        .normalize(),
-                        duration=Decimal(repr(duration))
-                        .quantize(duration_exponent, rounding=ROUND_DOWN)
-                        .normalize(),
+                        onset=max(
+                            Decimal(repr(onset))
+                            .quantize(onset_exponent, rounding=ROUND_DOWN)
+                            .normalize(),
+                            onset_exponent,
+                        ),
+                        duration=max(
+                            Decimal(repr(duration))
+                            .quantize(duration_exponent, rounding=ROUND_DOWN)
+                            .normalize(),
+                            duration_exponent,
+                        ),
                         descriptions=[description],
                     )
                 ]
