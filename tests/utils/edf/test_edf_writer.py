@@ -14,8 +14,10 @@ from bidslab.utils.edf import read_edf_data, write_edf_data
 
 START = dt.datetime(2025, 1, 2, 3, 4, 5)
 FORMATS = ["edf", "edf+", "bdf", "bdf+"]
+N_REPEATS = 50
 
 
+@pytest.mark.repeat(N_REPEATS)
 @pytest.mark.filterwarnings("ignore::bidslab.utils.exceptions.DataClippedWarning")
 @pytest.mark.parametrize("edf_file", FORMATS, indirect=True)
 def test_header_and_data(tmp_path, edf_file):
@@ -42,6 +44,7 @@ def test_header_and_data(tmp_path, edf_file):
     assert content == content_expected
 
 
+@pytest.mark.repeat(N_REPEATS)
 @pytest.mark.filterwarnings("ignore::bidslab.utils.exceptions.DataClippedWarning")
 @pytest.mark.parametrize("edf_file", FORMATS, indirect=True)
 def test_roundtrip_writer_reader(tmp_path, edf_file):

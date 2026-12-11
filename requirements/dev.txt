@@ -34,6 +34,8 @@ pytest-doctestplus==1.7.1
     # via bidslab (pyproject.toml:dev)
 pytest-random-order==1.2.0
     # via bidslab (pyproject.toml:dev)
+pytest-repeat==0.9.4
+    # via bidslab (pyproject.toml:dev)
 pytest-sugar==1.1.1
     # via bidslab (pyproject.toml:dev)
 pytest-xdist==3.8.0
