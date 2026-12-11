@@ -45,9 +45,7 @@ def test_header_and_data(tmp_path, edf_file):
 @pytest.mark.filterwarnings("ignore::bidslab.utils.exceptions.DataClippedWarning")
 @pytest.mark.parametrize("edf_file", FORMATS, indirect=True)
 def test_roundtrip_writer_reader(tmp_path, edf_file):
-    path_expected, header_expected, signals_expected, annotations_expected, fmt = (
-        edf_file
-    )
+    _, header_expected, signals_expected, annotations_expected, fmt = edf_file
     startdate = header_expected["startdate"]
     starttime = header_expected["starttime"]
     start = dt.datetime.combine(startdate, starttime)
