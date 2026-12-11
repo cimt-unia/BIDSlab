@@ -335,12 +335,12 @@ def edf_annotations_factory(request: pytest.FixtureRequest) -> Callable:
             annotations.append(
                 [
                     abk.utils.edf.EdfAnnotation(
-                        onset=Decimal(repr(onset)).quantize(
-                            onset_exponent, rounding=ROUND_DOWN
-                        ).normalize(),
-                        duration=Decimal(repr(duration)).quantize(
-                            duration_exponent, rounding=ROUND_DOWN
-                        ).normalize(),
+                        onset=Decimal(repr(onset))
+                        .quantize(onset_exponent, rounding=ROUND_DOWN)
+                        .normalize(),
+                        duration=Decimal(repr(duration))
+                        .quantize(duration_exponent, rounding=ROUND_DOWN)
+                        .normalize(),
                         descriptions=[description],
                     )
                 ]
@@ -377,9 +377,9 @@ def _convert_annotations(
                 if isinstance(ann.descriptions, list)
                 else [ann.descriptions]
             )
-            annotation = f"+{abk.utils.edf._fit_number(onset)}"
+            annotation = f"+{onset}"
             if duration and duration > 0:
-                annotation += f"\x15{abk.utils.edf._fit_number(duration)}"
+                annotation += f"\x15{duration}"
             desc = "\x14".join(descriptions) if descriptions else ""
             annotation += f"\x14{desc}\x14"
             annotation += "\x00"
