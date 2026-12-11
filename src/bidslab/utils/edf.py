@@ -49,7 +49,6 @@ _MONTHS = (
     "NOV",
     "DEC",
 )
-_ONSET_DECIMALS = 6
 _MAX_SIGNALS = 9999
 _MAX_RECORDS = 99_999_999
 _FORBIDDEN_TEXT_CHARS = ("\x00", "\x14", "\x15")
@@ -412,10 +411,9 @@ def _format_decimal(value: Decimal) -> str:
     Returns
     -------
     str
-        Plain representation limited to :py:data:`_ONSET_DECIMALS` decimals.
+        Plain representation of the decimal.
     """
-    quantized = value.quantize(Decimal(1).scaleb(-_ONSET_DECIMALS), ROUND_HALF_EVEN)
-    text = format(quantized, "f")
+    text = format(value, "f")
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return "0" if text in ("-0", "") else text
