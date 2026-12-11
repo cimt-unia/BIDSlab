@@ -22,8 +22,8 @@ The module supports the complete file layout of all four formats:
 Architecture
 ------------
 
-:py:func:`~bidslab.utils.edf.write_edf_data` is the single entry point. Its inputs
-are described by small dataclasses:
+:py:func:`~bidslab.utils.edf.write_edf_data` and :py:func:`bidslab.utils.edf.read_edf_data`
+are the single entry points. Their inputs and outputs are described by small dataclasses:
 
 :py:class:`~bidslab.utils.edf.EdfSignal`
   Samples and header metadata of one ordinary signal.
