@@ -337,11 +337,11 @@ def edf_annotations_factory(request: pytest.FixtureRequest) -> Callable:
                     abk.utils.edf.EdfAnnotation(
                         onset=Decimal(repr(onset)).quantize(
                             onset_exponent, rounding=ROUND_DOWN
-                        ),
+                        ).normalize(),
                         duration=Decimal(repr(duration)).quantize(
                             duration_exponent, rounding=ROUND_DOWN
-                        ),
-                        descriptions=description,
+                        ).normalize(),
+                        descriptions=[description],
                     )
                 ]
             )
