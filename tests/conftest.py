@@ -207,13 +207,13 @@ def edf_header_factory(
             1,
             available_patient_bytes // (2 + n_additional_patient_subfields),
             charset="ascii",
-        )
+        ).replace(" ", "_")
         available_patient_bytes -= len(patient_name)
         patient_code = _generate_random_string(
             1,
             available_patient_bytes // (1 + n_additional_patient_subfields),
             charset="ascii",
-        )
+        ).replace(" ", "_")
         available_patient_bytes -= len(patient_code)
         patient_sex = Person().sex()[0].upper()
         while patient_sex not in ["M", "F"]:
@@ -225,7 +225,7 @@ def edf_header_factory(
                     1,
                     available_patient_bytes // (n_additional_patient_subfields - idx),
                     charset="ascii",
-                )
+                ).replace(" ", "_")
             )
             available_patient_bytes -= len(patient_additional[-1])
         patient = abk.utils.edf.EdfPatient(
@@ -250,19 +250,19 @@ def edf_header_factory(
             1,
             available_recording_bytes // (3 + n_additional_recording_subfields),
             charset="ascii",
-        )
+        ).replace(" ", "_")
         available_recording_bytes -= len(technician_name)
         equipment = _generate_random_string(
             1,
             available_recording_bytes // (2 + n_additional_recording_subfields),
             charset="ascii",
-        )
+        ).replace(" ", "_")
         available_recording_bytes -= len(equipment)
         admin_code = _generate_random_string(
             1,
             available_recording_bytes // (1 + n_additional_recording_subfields),
             charset="ascii",
-        )
+        ).replace(" ", "_")
         available_recording_bytes -= len(admin_code)
         additional = []
         for idx in range(n_additional_recording_subfields):
@@ -272,7 +272,7 @@ def edf_header_factory(
                     available_recording_bytes
                     // (n_additional_recording_subfields - idx),
                     charset="ascii",
-                )
+                ).replace(" ", "_")
             )
             available_recording_bytes -= len(additional[-1])
         recording = abk.utils.edf.EdfRecording(
