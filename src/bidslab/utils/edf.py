@@ -265,7 +265,7 @@ class EdfRecording:
     admin_code: str | None = None
     technician: str | None = None
     equipment: str | None = None
-    additional: Sequence[str] = field(default_factory=tuple)
+    additional: Sequence[str] | None = field(default_factory=tuple)
 
     def to_field(self, date: dt.date | None) -> str:
         """
@@ -1434,6 +1434,7 @@ def write_edf_data(
         handle.write(np.ascontiguousarray(body, dtype=np.uint8).tobytes())
     return destination
 
+
 def _parse_record_onset(content: bytes) -> float:
     """
     Extract the onset of a data record from its first annotation signal.
@@ -1611,11 +1612,17 @@ def _format_identification(text: str) -> EdfPatient | EdfRecording:
             of the text.
         """
         n_fields = 4
+        text_out = ["X" for _ in range(n_fields)]
+        for i in range(n_fields):
+            try:
+                text_out[i] = text[i]
+            except IndexError:
+                continue
         if len(text) > n_fields:
             extra_fields = text[n_fields:]
         else:
             extra_fields = []
-        return text[0], text[1], text[2], text[3], extra_fields
+        return text_out[0], text_out[1], text_out[2], text_out[3], extra_fields
 
     if text.startswith("Startdate"):
         fields = _parse_fields(text.split()[1:])
