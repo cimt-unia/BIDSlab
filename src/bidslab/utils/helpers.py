@@ -19,7 +19,6 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any, Union
 from warnings import catch_warnings, simplefilter, warn
 
-import edf_reader
 import numpy as np
 import pandas as pd
 
@@ -45,6 +44,7 @@ from bidslab.utils.dict_manipulation import (
     ManipulateKeysOption,
     clean_dict,
 )
+from bidslab.utils.edf import read_edf_data
 from bidslab.utils.exceptions import (
     FieldNotValidError,
     FileTypeUnsupportedWarning,
@@ -1007,7 +1007,8 @@ def load_edf_data(*, path: pathlib.Path) -> pd.DataFrame | np.ndarray:
     """
     Load signal samples from an EDF or BDF recording.
 
-    The function reads all time-series channels exposed by :mod:`edf_reader` and
+    The function reads all ordinary signals of EDF, EDF+, BDF and BDF+ files, both
+    contiguous and discontinuous, via :py:func:`~bidslab.utils.edf.read_edf_data` and
     returns them in either NumPy or pandas form, depending on the configured loading
     backend. It is intended for physiological BIDS recordings such as EEG, EMG, or
     other biosignal data stored in European Data Format files.
@@ -1020,11 +1021,11 @@ def load_edf_data(*, path: pathlib.Path) -> pd.DataFrame | np.ndarray:
 
     Returns
     -------
-    pandas.DataFrame or numpy.ndarray
+    pandas.DataFrame | np.ndarray
         Multi-channel sample matrix. With the pandas backend the result is a
         :py:class:`pandas.DataFrame` whose rows correspond to samples and whose
-        columns correspond to channels. With the NumPy backend the return value is the
-        raw array produced by :mod:`edf_reader`.
+        columns correspond to channels. With the NumPy backend the result is a
+        :py:class:`numpy.ndarray` of shape ``(n_samples, n_channels)``.
 
     Raises
     ------
@@ -1041,12 +1042,16 @@ def load_edf_data(*, path: pathlib.Path) -> pd.DataFrame | np.ndarray:
         Locates EDF/BDF recordings and their sidecars.
     :py:func:`parse_json_sidecar`
         Parses metadata describing the loaded recording.
+    :py:func:`~bidslab.utils.edf.read_edf_data`
+        Reads an EDF, EDF+, BDF or BDF+ file.
+    :py:func:`~bidslab.utils.edf.write_edf_data`
+        Writes signals to an EDF, EDF+, BDF or BDF+ file.
 
     Notes
     -----
-    Channel labels are obtained from
-    :py:meth:`edf_reader.EdfWrapper.read_ts_channel_basic_info`, and all channels are
-    requested over their full available extent using ``[None, None]``.
+    Annotation signals are skipped. In discontinuous recordings (``EDF+D``/``BDF+D``)
+    samples are placed on the time axis given by the data record onsets, starting at
+    the first record.
 
     Examples
     --------
@@ -1056,15 +1061,19 @@ def load_edf_data(*, path: pathlib.Path) -> pd.DataFrame | np.ndarray:
     """
     data: pd.DataFrame | np.ndarray
 
-    reader = edf_reader.EdfWrapper(str(path))
-    data = reader.read_ts_channels_uutc(
-        [channel["name"] for channel in reader.read_ts_channel_basic_info()],
-        [None, None],
-    )
-
+    content = read_edf_data(path)
     data_load_package = get_settings_value("DATA_LOADING_PACKAGE")
+    channels = [signal.data for signal in content["signals"]]
+    labels = [signal.label for signal in content["signals"]]
     if data_load_package == PackageLoading.PANDAS:
-        data = pd.DataFrame(data.T)
+        data_frame = pd.DataFrame(dict(enumerate(channels)))
+        data = data_frame.rename(columns=lambda x: labels[x])
+    elif data_load_package == PackageLoading.NUMPY:
+        data = np.column_stack(channels)
+    else:
+        raise ValueError(
+            f"Data loading for package {data_load_package} is not implemented."
+        )
 
     return data
 
