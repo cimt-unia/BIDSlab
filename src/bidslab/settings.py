@@ -145,6 +145,9 @@ class Settings:
     DATA_LOADING_PACKAGE : PackageLoading
         The package to use for loading and reading data files.
         Default is :py:attr:`PackageLoading.PANDAS`.
+    EDF_FILE_FORMAT : EdfFileFormat
+        The file format to use for writing EDF files. Default is
+        :py:attr:`EdfFileFormat.EDF_PLUS`.
 
     See Also
     --------
