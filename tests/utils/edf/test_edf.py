@@ -77,3 +77,25 @@ def test_roundtrip_writer_reader(tmp_path, edf_file):
     ):
         assert signal_expected.label == signal_actual.label
         assert np.allclose(signal_actual.data, signal_expected.data, atol=atol)
+
+
+@pytest.mark.repeat(N_REPEATS)
+@pytest.mark.filterwarnings("ignore::bidslab.utils.exceptions.DataClippedWarning")
+@pytest.mark.parametrize("edf_file", FORMATS, indirect=True)
+def test_roundtrip_reader_writer(tmp_path, edf_file):
+    path_expected, _, _, _, fmt = edf_file
+    result = read_edf_data(path_expected)
+    path = write_edf_data(
+        tmp_path / "x.dat",
+        result["signals"],
+        patient=result["patient"],
+        recording=result["recording"],
+        record_duration=result["duration"],
+        annotations=result["annotations"],
+        file_format=fmt,
+        start=result["start"],
+    )
+
+    content = path.read_bytes()
+    content_expected = path_expected.read_bytes()
+    assert content == content_expected
