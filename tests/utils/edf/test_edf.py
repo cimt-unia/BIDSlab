@@ -6,15 +6,21 @@
 #  SPDX-License-Identifier: BSD-3-Clause
 
 import datetime as dt
+import pathlib
 
 import numpy as np
 import pytest
 
-from bidslab.utils.edf import read_edf_data, write_edf_data
+from bidslab.utils.edf import EdfPatient, EdfRecording, read_edf_data, write_edf_data
 
 START = dt.datetime(2025, 1, 2, 3, 4, 5)
 FORMATS = ["edf", "edf+", "bdf", "bdf+"]
 N_REPEATS = 50
+
+if list(pathlib.Path(__file__).parents)[2].joinpath("data/BDFtestfiles").exists():
+    BDF_DATA = list(pathlib.Path(__file__).parents)[2].joinpath("data/BDFtestfiles")
+else:
+    BDF_DATA = False
 
 
 @pytest.mark.repeat(N_REPEATS)
@@ -99,3 +105,32 @@ def test_roundtrip_reader_writer(tmp_path, edf_file):
     content = path.read_bytes()
     content_expected = path_expected.read_bytes()
     assert content == content_expected
+
+
+if BDF_DATA:
+    # regression test for BDF reader
+    @pytest.mark.parametrize("path", list(BDF_DATA.glob("*.bdf")))
+    def test_bdf_reader(path):
+        result = read_edf_data(path)
+        patient_expected = EdfPatient(
+            name="X",
+            code="X",
+            additional=[],
+        )
+        recording_expected = EdfRecording(
+            admin_code="X",
+            equipment="X",
+            technician="X",
+            additional=[],
+        )
+        start = None
+        if path.name.endswith("256.bdf"):
+            start = dt.datetime(2001, 11, 5, 19, 38, 42)
+        elif path.name.endswith("2048.bdf"):
+            start = dt.datetime(2001, 11, 5, 19, 37, 16)
+        assert result["patient"] == patient_expected
+        assert result["recording"] == recording_expected
+        assert result["start"] == start
+        assert str(result["duration"]) == "1.0"
+        assert len(result["signals"]) == 17
+        assert len(result["annotations"]) == 0
