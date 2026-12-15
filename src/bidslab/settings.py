@@ -136,6 +136,9 @@ class Settings:
     IGNORE_NOT_IMPLEMENTED : bool
         If True, ignore NotImplementedError exceptions for incomplete features
         and continue processing. Default is False.
+    ADD_PROVENANCE : bool
+        If True, add this package's information to the dataset description when
+        writing datasets. Default is True.
     DATASET_FETCHING_PACKAGE : PackageFetching | None
         The external package to use for fetching datasets. When None, no
         external fetching is used. Default is None.
@@ -160,6 +163,7 @@ class Settings:
     SUPPORT_OLD_VERSIONS: bool = False
     IGNORE_VERSION: bool = False
     IGNORE_NOT_IMPLEMENTED: bool = False
+    ADD_PROVENANCE: bool = True
     DATASET_FETCHING_PACKAGE: PackageFetching | None = None
     DATA_LOADING_PACKAGE: PackageLoading = PackageLoading.PANDAS
     EDF_FILE_FORMAT: EdfFileFormat = EdfFileFormat.EDF_PLUS

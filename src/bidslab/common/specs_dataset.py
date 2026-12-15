@@ -17,7 +17,8 @@ follow the Brain Imaging Data Structure (BIDS).
 import os
 import pathlib
 from collections.abc import Mapping, MutableSequence, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from importlib.metadata import version
 
 import pandas as pd
 
@@ -276,6 +277,13 @@ class GeneratedBy:
             self._container = value
         else:
             raise TypeError("Field `Container` must be a Container object")
+
+
+THIS_PACKAGE = GeneratedBy(
+    name="bidslab",
+    version=version("bidslab"),
+    code_url="https://github.com/cimt-unia/BIDSlab/releases",
+)
 
 
 class Dataset:
@@ -691,6 +699,27 @@ class Dataset:
         _ = dataset_description.pop("phenotype_path", None)
         _ = dataset_description.pop("derivatives_path", None)
         _ = dataset_description.pop("_participants", None)
+        generated_by = dataset_description.pop("_generated_by", [])
+        if get_settings_value("ADD_PROVENANCE"):
+            generated_by.append(THIS_PACKAGE)
+        generated_by_out = []
+        for gen_by in generated_by:
+            if isinstance(gen_by, GeneratedBy):
+                gen_by = gen_by.__dict__
+                container = gen_by.pop("_container", None)
+                if isinstance(container, Container):
+                    gen_by["container"] = container.__dict__
+                else:
+                    gen_by["container"] = container
+            generated_by_out.append(gen_by)
+        dataset_description["generated_by"] = generated_by_out
+        source_datasets = dataset_description.pop("_source_datasets", [])
+        source_datasets_out = []
+        for src_ds in source_datasets:
+            if isinstance(src_ds, SourceDataset):
+                src_ds = asdict(src_ds)
+            source_datasets_out.append(src_ds)
+        dataset_description["source_datasets"] = source_datasets_out
         dataset_description = clean_dict(
             dataset_description,
             skip_keys_to_manipulate=ManipulateKeysOption.ALL_KEYS_MANIPULATE,
