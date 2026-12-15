@@ -407,7 +407,7 @@ def add_levels_to_dict(
         level_name = level_value.pop("level_name")
         level_value = clean_dict(
             level_value,
-            skip_keys_to_manipulate=ManipulateKeysOption.ALL_KEYS_MANIPULATE,
+            skip_keys_to_manipulate=ManipulateKeysOption.NO_MANIPULATION,
         )
         if list(level_value.keys()) == ["description"]:
             level_value = level_value["description"]
