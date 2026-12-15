@@ -293,7 +293,7 @@ def delete_private_fields_from_dict(dict_input: MutableMapping) -> dict:
     """
     dict_output = {}
     for key, value in list(dict_input.items()):
-        if isinstance(value, dict):
+        if isinstance(value, dict) and not key.startswith("_"):
             dict_output[key] = delete_private_fields_from_dict(value)
         else:
             if not key.startswith("_"):
