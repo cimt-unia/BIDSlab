@@ -602,6 +602,7 @@ class Dataset:
         participants_dataframe = pd.DataFrame()
         for participant in self.participants.values():
             participant_dict = participant.__dict__.copy()
+            _ = participant_dict.pop("columns", None)
             participant_dict = clean_dict(
                 participant_dict,
                 skip_keys_to_manipulate=ManipulateKeysOption.NO_MANIPULATION,
