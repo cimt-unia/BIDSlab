@@ -604,7 +604,7 @@ class Dataset:
             participant_dict = participant.__dict__.copy()
             participant_dict = clean_dict(
                 participant_dict,
-                skip_keys_to_manipulate=ManipulateKeysOption.ALL_KEYS_MANIPULATE,
+                skip_keys_to_manipulate=ManipulateKeysOption.NO_MANIPULATION,
             )
 
             _ = participant_dict.pop("columns", None)
