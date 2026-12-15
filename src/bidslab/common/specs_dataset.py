@@ -636,6 +636,7 @@ class Dataset:
                 columns_set.add(column)
         return columns_set
 
+    # ruff: ignore[C901]
     def write(self, output_path: os.PathLike | str, overwrite: bool = False) -> None:
         """
         Write the dataset structure and metadata to disk.
