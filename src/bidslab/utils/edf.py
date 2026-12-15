@@ -1638,7 +1638,10 @@ def _format_identification(text: str) -> EdfPatient | EdfRecording:
         sex = sex_field  # type: ignore[assignment]
     else:
         sex = None
-    birthdate = dt.datetime.strptime(fields[2], "%d-%b-%Y").date()
+    if fields[2] != "X":
+        birthdate = dt.datetime.strptime(fields[2], "%d-%b-%Y").date()
+    else:
+        birthdate = None
     return EdfPatient(fields[0], sex, birthdate, fields[3], fields[4])
 
 
