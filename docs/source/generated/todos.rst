@@ -5,6 +5,8 @@
 Manually maintained list of TODOs for the project.
 --------------------------------------------------
 
+.. todo:: add validator to check matching metadata of tsv, json and edf
+
 .. todo:: remove the actionlint ignore for the $/ action call once actionlint supports it
 
 .. todo:: check type (e.g. reject function) for setattr

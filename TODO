@@ -1,6 +1,7 @@
 Manually maintained list of TODOs for the project.
 --------------------------------------------------
 
+TODO: add validator to check matching metadata of tsv, json and edf
 TODO: remove the actionlint ignore for the $/ action call once actionlint supports it
 TODO: check type (e.g. reject function) for setattr
 TODO: make additional column loading saver by first checking .json and only add those as attributes
