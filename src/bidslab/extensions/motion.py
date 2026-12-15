@@ -38,7 +38,6 @@ from bidslab.settings import get_settings_value
 from bidslab.utils.dict_manipulation import (
     ManipulateKeysOption,
     clean_dict,
-    delete_none_from_dict,
 )
 from bidslab.utils.exceptions import (
     FieldEntryNotValidError,
@@ -456,16 +455,19 @@ class MotionRun(Run):
             channel_dict["component"] = channel_dict.pop("_component", None)
             channel_dict["type"] = channel_dict.pop("_type", None)
 
-            channel_dict = delete_none_from_dict(channel_dict)
-
             reference_frame = channel_dict.pop("reference_frame", None)
             if isinstance(reference_frame, ReferenceFrame):
                 channel_dict["reference_frame"] = reference_frame.name
             elif reference_frame:
                 channel_dict["reference_frame"] = reference_frame
 
-            channel_dict.pop("columns")
             # TODO: expand columns
+            channel_dict.pop("columns")
+
+            channel_dict = clean_dict(
+                channel_dict,
+                skip_keys_to_manipulate=ManipulateKeysOption.NO_MANIPULATION,
+            )
             channels_dataframe = pd.concat(
                 [channels_dataframe, pd.DataFrame([channel_dict])],
                 ignore_index=True,

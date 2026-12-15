@@ -544,7 +544,10 @@ class IEEGSpace(Entity):
 
             electrode_dict.pop("columns")
 
-            electrode_dict = clean_dict(electrode_dict)
+            electrode_dict = clean_dict(
+                electrode_dict,
+                skip_keys_to_manipulate=ManipulateKeysOption.NO_MANIPULATION,
+            )
             electrodes_dataframe = pd.concat(
                 [electrodes_dataframe, pd.DataFrame([electrode_dict])],
                 ignore_index=True,
@@ -1014,7 +1017,10 @@ class IEEGRun(Run):
 
             channel_dict.pop("columns")
 
-            channel_dict = clean_dict(channel_dict)
+            channel_dict = clean_dict(
+                channel_dict,
+                skip_keys_to_manipulate=ManipulateKeysOption.NO_MANIPULATION,
+            )
             channels_dataframe = pd.concat(
                 [channels_dataframe, pd.DataFrame([channel_dict])],
                 ignore_index=True,

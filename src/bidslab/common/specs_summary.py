@@ -657,7 +657,7 @@ class Participant(Entity):
             session_dict = session.__dict__.copy()
             session_dict = clean_dict(
                 session_dict,
-                skip_keys_to_manipulate=ManipulateKeysOption.ALL_KEYS_MANIPULATE,
+                skip_keys_to_manipulate=ManipulateKeysOption.NO_MANIPULATION,
             )
 
             sessions_dataframe = pd.concat(
