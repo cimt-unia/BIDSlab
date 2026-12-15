@@ -831,6 +831,7 @@ class EMGRecording(Recording):
         emg_description.pop("coordinate_systems", None)
         emg_description.pop("events", None)
         emg_description.pop("run", None)
+        emg_description.pop("recording_id", None)
 
         # emg_software_filters = emg_description.pop("software_filters", None)
         # emg_hardware_filters = emg_description.pop("hardware_filters", None)
