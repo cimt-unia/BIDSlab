@@ -30,6 +30,34 @@ class DataClippedWarning(Warning):
     pass
 
 
+class DataNotAvailableWarning(Warning):
+    """
+    Warning raised when data cannot be loaded for writing.
+
+    This warning is emitted when the data attribute of an object is None or
+    cannot be accessed, preventing the writing of the corresponding EDF/BDF file.
+
+    See Also
+    --------
+    :py:func:`~bidslab.extensions.emg.EMGRecording.write`
+        EMG writer that may emit this warning.
+    :py:func:`~bidslab.extensions.eeg.EEGRun.write`
+        EEG writer that may emit this warning.
+    :py:func:`~bidslab.extensions.ieeg.IEEGRun.write`
+        Intracranial EEG writer that may emit this warning.
+
+    Examples
+    --------
+    >>> import warnings
+    >>> warnings.warn(
+    ...     "Could not load data for run 1. Data will not be written.",
+    ...     DataNotAvailableWarning
+    ... )
+    """
+
+    pass
+
+
 class AnnotationSignalMissingWarning(Warning):
     """
     Warning raised when no annotation signal is provided.

@@ -40,7 +40,9 @@ from bidslab.common.specs_misc import (
     write_events_to_files,
 )
 from bidslab.utils.dict_manipulation import ManipulateKeysOption, clean_dict
+from bidslab.utils.edf import write_recording_data
 from bidslab.utils.exceptions import (
+    DataNotAvailableWarning,
     FieldEntryNotValidError,
     FieldMissingError,
     FileNotFoundWarning,
@@ -662,6 +664,9 @@ class EEGRun(Run):
         self._data: pd.DataFrame | None = None
         self._events: Sequence[Event] | None = None
 
+        self._record_onsets: Sequence[float] | None = None
+        self._edf_meta: MutableMapping[str, Any] | None = None
+
         self._acquisition: EEGAcquisition | None = None
 
         # Try to set attributes from arguments
@@ -809,7 +814,8 @@ class EEGRun(Run):
                 self.root,
                 file_name + "_eeg",
             )
-            data_frame = load_edf_data(path=edf_path)
+            data_frame, edf_meta = load_edf_data(path=edf_path)
+            self._edf_meta = edf_meta
             column_names = {}
             if self.channels is not None:
                 for channel_number, channel in enumerate(self.channels):
@@ -839,12 +845,32 @@ class EEGRun(Run):
         # numpydoc ignore=GL08
         self._events = value
 
+    def set_record_onsets(self, onsets: Sequence[float]) -> None:
+        """
+        Set the onsets of the epochs stored in :py:attr:`data`.
+
+        Parameters
+        ----------
+        onsets : Sequence[float]
+            Onset in seconds of every epoch. The rows of :py:attr:`data` are
+            consecutive epochs of ``epoch_length`` seconds.
+
+        Notes
+        -----
+        The onsets select a discontinuous EDF+D/BDF+D output in :py:meth:`write`.
+
+        Examples
+        --------
+        >>> run.set_record_onsets([0.0, 12.5])  # doctest: +SKIP
+        """
+        self._record_onsets = list(onsets)
+
     def _update_description(self) -> None:
         """Refresh inherited description metadata for the run."""
         file_name = f"*_{self.run_id}_*"
         _update_description_data(self, file_name)
 
-    def write(self, output_path: os.PathLike | str) -> None:
+    def write(self, output_path: os.PathLike | str) -> None:  # ruff: ignore[C901]
         """
         Write run-level EEG files.
 
@@ -852,8 +878,54 @@ class EEGRun(Run):
         ----------
         output_path : os.PathLike | str
             The path where the output files will be written.
+
+        See Also
+        --------
+        :py:func:`~bidslab.utils.edf.write_recording_data`
+            Writes the EMG sample data to an EDF(+) or BDF(+) file.
+        :py:func:`~bidslab.utils.edf.read_edf_data`
+            The dictionary returned by this function is stored in :py:attr:`_edf_meta`
+            and used to populate metadata fields in the EDF file.
+        :py:attr:`~bidslab.settings.Settings.EDF_FILE_FORMAT`
+            Determines whether the data is written as EDF(+) or BDF(+).
+
+        Notes
+        -----
+        Data available via :py:attr:`data` is written as an EDF(+) or BDF(+) file
+        according to the :py:attr:`~bidslab.settings.Settings.EDF_FILE_FORMAT` setting.
+        Rows that are ``NaN`` in all channels are treated as gaps when the recording was
+        loaded in epochs and are stored as a discontinuous EDF+D file. Explicit
+        epoch onsets can be provided through the ``set_record_onsets``
+        method together with ``epoch_length``. If metadata is available in
+        :py:attr:`_edf_meta` it will be used to populate metadata fields in the EDF
+        file.
         """
-        # write eeg json sidecar and eeg data
+        output_path = pathlib.Path(output_path)
+
+        # write data file (_eeg.edf / _eeg.bdf)
+        if self._data is not None:
+            try:
+                _ = self.data
+            except Exception as e:
+                warn(
+                    f"Could not load data for run {self.run_id}."
+                    f"Data will not be written. Error: {e}",
+                    DataNotAvailableWarning,
+                )
+                return
+        if self._data is not None and self.sampling_frequency:
+            write_recording_data(
+                output_path,
+                "eeg",
+                self._data,
+                self.sampling_frequency,
+                self.channels,
+                self._edf_meta,
+                epoch_length=self.epoch_length,
+                record_onsets=self._record_onsets,
+            )
+
+        # write json sidecar (_eeg.json)
         output_path_eeg_json = append_path(output_path, "_eeg.json")
         eeg_description = self.__dict__.copy()
         eeg_description.pop("spaces", None)

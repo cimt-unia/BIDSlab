@@ -86,6 +86,17 @@ Usage Examples
        record_onsets=[0, 1, 2, 10, 11],
    )
 
+
+Modality Integration
+--------------------
+
+:py:func:`~bidslab.utils.edf.write_recording_data` is used by the ``write`` methods
+of :py:class:`~bidslab.extensions.emg.EMGRecording`,
+:py:class:`~bidslab.extensions.eeg.EEGRun` and
+:py:class:`~bidslab.extensions.ieeg.IEEGRun` to store ``data`` as
+``*_emg.[e|b]df``, ``*_eeg.[e|b]df`` or ``*_ieeg.[e|b]df``. Epoched data with onsets set via ``set_record_onsets`` are
+written as discontinuous EDF+D/BDF+D.
+
 Module API
 ----------
 

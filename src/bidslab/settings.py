@@ -79,6 +79,42 @@ class PackageLoading(StrEnum):
 PACKAGE_OPTIONS = ["DATASET_FETCHING_PACKAGE", "DATA_LOADING_PACKAGE"]
 
 
+class EdfFileFormat(StrEnum):
+    """
+    Enumeration of available EDF file formats.
+
+    This enum defines the available file formats for storing data in
+    European Data Format (EDF) files.
+
+    Attributes
+    ----------
+    EDF : str
+        Standard EDF format. Value is "edf".
+    EDF_PLUS : str
+        EDF+ format, which supports annotations. Value is "edf+".
+    BDF : str
+        Biosemi Data Format (BDF), a 24-bit variant of EDF. Value is "bdf".
+    BDF_PLUS : str
+        BDF+ format, which supports annotations. Value is "bdf+".
+
+    See Also
+    --------
+    Settings : The settings dataclass that includes this option.
+
+    Notes
+    -----
+    EDF+/BDF+ is an extension of the original EDF/BDF format that allows for
+    annotations and additional metadata.
+    BDF is a variant of EDF that uses 24-bit resolution for higher precision in
+    signal representation.
+    """
+
+    EDF = ("edf",)
+    EDF_PLUS = ("edf+",)
+    BDF = ("bdf",)
+    BDF_PLUS = ("bdf+",)
+
+
 @dataclass(frozen=True)
 class Settings:
     """
@@ -126,6 +162,7 @@ class Settings:
     IGNORE_NOT_IMPLEMENTED: bool = False
     DATASET_FETCHING_PACKAGE: PackageFetching | None = None
     DATA_LOADING_PACKAGE: PackageLoading = PackageLoading.PANDAS
+    EDF_FILE_FORMAT: EdfFileFormat = EdfFileFormat.EDF_PLUS
 
 
 SETTINGS: Settings = Settings()
@@ -264,6 +301,7 @@ def set_settings_values(settings: dict[str, bool | str] | os.PathLike) -> None:
 
                 settings[setting_name] = setting_value
 
+        # Since Settings is frozen, create a new instance with updated values
         SETTINGS = Settings(**{**SETTINGS.__dict__, **settings})
 
 

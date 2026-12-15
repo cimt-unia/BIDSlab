@@ -11,7 +11,7 @@ import datetime as dt
 import math
 import os
 import pathlib
-from collections.abc import Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 from itertools import pairwise
@@ -19,8 +19,10 @@ from typing import Any, Literal
 from warnings import warn
 
 import numpy as np
+import pandas as pd
 from numpy.typing import ArrayLike
 
+from bidslab.settings import get_settings_value
 from bidslab.utils.exceptions import AnnotationSignalMissingWarning, DataClippedWarning
 
 __all__ = [
@@ -30,6 +32,8 @@ __all__ = [
     "EdfSignal",
     "read_edf_data",
     "write_edf_data",
+    "write_edf_frame",
+    "write_recording_data",
 ]
 
 FileFormat = Literal["edf", "edf+", "bdf", "bdf+"]
@@ -1886,3 +1890,246 @@ def read_edf_data(path: os.PathLike | str) -> dict[str, Any]:
         "annotations": annotations_out,
     }
 
+
+def write_edf_frame(
+    path: os.PathLike | str,
+    frame: pd.DataFrame,
+    sampling_frequency: float | Mapping[str, float],
+    *,
+    units: Mapping[str, str] | None = None,
+    epoch_length: float | None = None,
+    record_onsets: Sequence[float] | None = None,
+    file_format: FileFormat = "edf+",
+    start: dt.datetime | None = None,
+    patient: str | EdfPatient | None = None,
+    recording: str | EdfRecording | None = None,
+    signals: Sequence[EdfSignal] | None = None,
+    annotations: Sequence[Sequence[EdfAnnotation | tuple]] | None = None,
+) -> pathlib.Path:
+    """
+    Write a data frame of channels to an EDF+ or BDF+ file.
+
+    Every column becomes one signal and every row one sample. With an
+    ``epoch_length`` the data are cut into data records of that duration; records
+    that contain only ``NaN`` are dropped and the file is written as discontinuous
+    (``EDF+D``/``BDF+D``) with the original record onsets. This is the inverse of
+    :py:func:`~bidslab.utils.helpers.load_edf_data` for epoched recordings.
+
+    Parameters
+    ----------
+    path : os.PathLike or str
+        Destination file.
+    frame : pandas.DataFrame
+        Channel data in physical units. Columns are channels, rows are samples.
+    sampling_frequency : float or mapping of str to float
+        Sampling frequency in Hz, either common to all channels or per column name.
+    units : mapping of str to str, optional
+        Physical dimension per column name.
+    epoch_length : float, optional
+        Duration of an epoch in seconds. Writes continuous data if None.
+    record_onsets : sequence of float, optional
+        Onset in seconds of each epoch. If given, the rows of ``frame`` are
+        consecutive epochs of ``epoch_length`` seconds (required) stored with these
+        onsets as a discontinuous file and no ``NaN`` records are dropped.
+    file_format : {"edf+", "bdf+", "edf", "bdf"}, optional
+        Target format. Discontinuous data require a "plus" format. Default is
+        ``"edf+"``.
+    start : datetime.datetime, optional
+        Start of the recording.
+    patient : str or EdfPatient, optional
+        Patient identification.
+    recording : str or EdfRecording, optional
+        Recording identification.
+    signals : sequence of EdfSignal, optional
+        Ordinary signals of the file. Only used for signal metadata, not for the
+        data itself.
+    annotations : sequence of sequence of EdfAnnotation or tuple, optional
+        Annotations as :py:class:`EdfAnnotation` or ``(onset, duration, descriptions)``
+        tuples. One sequence per data record. Only valid for EDF+/BDF+.
+
+    Returns
+    -------
+    pathlib.Path
+        The path of the written file.
+
+    Raises
+    ------
+    ValueError
+        If a sampling frequency is missing, a column is non-numeric, partially
+        ``NaN`` records are present, ``epoch_length`` is missing for
+        ``record_onsets``, or the arguments are rejected by
+        :py:func:`write_edf_data`.
+
+    See Also
+    --------
+    :py:func:`~bidslab.utils.edf.write_edf_data`
+        Lower-level writer used internally.
+
+    Notes
+    -----
+    A record is dropped only if all channels are ``NaN`` in it. Leading dropped
+    records shift the time axis, because the reader starts the time axis at the first
+    stored record.
+
+    Examples
+    --------
+    >>> import pandas as pd
+    >>> frame = pd.DataFrame({"EMG": [0.0, 1.0, 0.5, 0.2]})
+    >>> write_edf_frame("emg.edf", frame, 2.0, units={"EMG": "mV"})  # doctest: +SKIP
+    PosixPath('emg.edf')
+    """
+    if record_onsets is not None and epoch_length is None:
+        raise ValueError("`epoch_length` is required together with `record_onsets`.")
+    duration = 1.0 if epoch_length is None else float(epoch_length)
+    columns = {}
+    for name in frame.columns:
+        freq = (
+            sampling_frequency[str(name)]
+            if isinstance(sampling_frequency, Mapping)
+            else sampling_frequency
+        )
+        columns[str(name)] = (np.asarray(frame[name], dtype=np.float64), float(freq))
+
+    n_records = max(
+        (math.ceil(len(v) / round(f * duration)) for v, f in columns.values()),
+        default=0,
+    )
+    per_record = {name: round(freq * duration) for name, (_, freq) in columns.items()}
+    keep = np.zeros(n_records, dtype=bool)
+    padded = {}
+    for name, (values, _) in columns.items():
+        size = n_records * per_record[name]
+        full = np.full(size, np.nan)
+        full[: len(values)] = values
+        padded[name] = full.reshape(n_records, per_record[name])
+        keep |= ~np.all(np.isnan(padded[name]), axis=1)
+    if record_onsets is not None:
+        keep[:] = True
+
+    if signals:
+        signals_out = [
+            EdfSignal(
+                label=sig.label,
+                transducer=sig.transducer,
+                physical_dimension=sig.physical_dimension,
+                physical_min=sig.physical_min,
+                physical_max=sig.physical_max,
+                digital_min=sig.digital_min,
+                digital_max=sig.digital_max,
+                prefilter=sig.prefilter,
+                sample_frequency=(
+                    columns[sig.label][1]
+                    if sig.label in columns
+                    else sig.sample_frequency
+                ),
+                data=padded[sig.label][keep].reshape(-1),
+            )
+            for sig in signals
+        ]
+    else:
+        signals_out = [
+            EdfSignal(
+                label=name,
+                data=padded[name][keep].reshape(-1),
+                sample_frequency=freq,
+                physical_dimension=(units or {}).get(name, ""),
+            )
+            for name, (_, freq) in columns.items()
+        ]
+    onsets = None if record_onsets is None else [float(o) for o in record_onsets]
+    if onsets is None and epoch_length is not None and not keep.all():
+        onsets = [float(i) * duration for i in np.flatnonzero(keep)]
+    return write_edf_data(
+        path,
+        signals_out,
+        file_format=file_format,
+        start=start,
+        record_duration=duration,
+        record_onsets=onsets,
+        patient=patient,
+        recording=recording,
+        annotations=annotations,
+    )
+
+
+def write_recording_data(
+    output_path: os.PathLike | str,
+    suffix: str,
+    data: pd.DataFrame,
+    sampling_frequency: float,
+    channels: Sequence[Any] | None = None,
+    meta: MutableMapping[str, Any] | None = None,
+    *,
+    epoch_length: float | None = None,
+    record_onsets: Sequence[float] | None = None,
+) -> pathlib.Path:
+    """
+    Write the sample data of a BIDS recording as EDF+ or BDF+ file.
+
+    Parameters
+    ----------
+    output_path : os.PathLike or str
+        Path stem of the recording without the suffix.
+    suffix : str
+        BIDS suffix, for example ``"emg"``, ``"eeg"`` or ``"ieeg"``.
+    data : pandas.DataFrame
+        Samples in physical units. Columns are channels.
+    sampling_frequency : float
+        Sampling frequency in Hz.
+    channels : sequence, optional
+        Channel objects with ``name`` and ``units`` attributes, used for the
+        physical dimensions of the signals.
+    meta : dict, optional
+        Metadata of the recording, used for the patient and recording identification, as
+        well as the start time of the recording and the duration of data records.
+    epoch_length : float, optional
+        Epoch duration in seconds for epoched recordings.
+    record_onsets : sequence of float, optional
+        Explicit epoch onsets in seconds, see :py:func:`write_edf_frame`.
+
+    Returns
+    -------
+    pathlib.Path
+        The path of the written file.
+
+    See Also
+    --------
+    :py:func:`~bidslab.utils.edf.write_edf_frame`
+        Underlying writer.
+
+    Notes
+    -----
+    Preserving the source format keeps the 24-bit resolution of BDF recordings.
+
+    Examples
+    --------
+    >>> write_recording_data(
+    ...     "sub-01_task-x", "emg", frame, 2000.0
+    ... )  # doctest: +SKIP
+    PosixPath('sub-01_task-x_emg.edf')
+    """
+    fmt = get_settings_value("EDF_FILE_FORMAT")
+    assert isinstance(fmt, str), "EDF_FILE_FORMAT must be a string."  # for mypy
+    path = pathlib.Path(f"{output_path}_{suffix}.{fmt[:3]}")
+    units = {str(c.name): str(c.units) for c in channels or [] if c.units}
+    recording = meta["recording"] if meta and "recording" in meta else None
+    patient = meta["patient"] if meta and "patient" in meta else None
+    signals = meta["signals"] if meta and "signals" in meta else None
+    annotations = meta["annotations"] if meta and "annotations" in meta else None
+    start = meta["start"] if meta and "start" in meta else None
+    if not epoch_length:
+        epoch_length = meta["duration"] if meta and "duration" in meta else None
+    return write_edf_frame(
+        path,
+        data,
+        sampling_frequency,
+        units=units,
+        epoch_length=epoch_length,
+        record_onsets=record_onsets,
+        file_format=fmt,  # type: ignore[arg-type]
+        start=start,
+        patient=patient,
+        recording=recording,
+        signals=signals,
+        annotations=annotations,
+    )

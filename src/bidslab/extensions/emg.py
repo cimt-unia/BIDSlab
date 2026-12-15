@@ -40,7 +40,9 @@ from bidslab.common.specs_misc import (
     write_events_to_files,
 )
 from bidslab.utils.dict_manipulation import ManipulateKeysOption, clean_dict
+from bidslab.utils.edf import write_recording_data
 from bidslab.utils.exceptions import (
+    DataNotAvailableWarning,
     FieldEntryNotValidError,
     FieldMissingError,
     FileNotFoundWarning,
@@ -538,6 +540,9 @@ class EMGRecording(Recording):
 
         self._events: Sequence[Event] | None = None
 
+        self._record_onsets: Sequence[float] | None = None
+        self._edf_meta: MutableMapping[str, Any] | None = None
+
         self._run: EMGRun | None = None
 
         # Try to set attributes from arguments
@@ -700,7 +705,8 @@ class EMGRecording(Recording):
                 self.root,
                 file_name + "_emg",
             )
-            data_frame = load_edf_data(path=edf_path)
+            data_frame, edf_meta = load_edf_data(path=edf_path)
+            self._edf_meta = edf_meta
             column_names = {}
             if self.channels is not None:
                 for channel_number, channel in enumerate(self.channels):
@@ -730,6 +736,29 @@ class EMGRecording(Recording):
         # numpydoc ignore=GL08
         self._events = value
 
+    def set_record_onsets(self, onsets: Sequence[float]) -> None:
+        """
+        Set the onsets of the epochs stored in :py:attr:`data`.
+
+        Parameters
+        ----------
+        onsets : Sequence[float]
+            Onset in seconds of every epoch, relative to the start of the
+            recording. The rows of :py:attr:`data` are interpreted as consecutive
+            epochs of ``epoch_length`` seconds, so ``epoch_length`` must be set.
+
+        Notes
+        -----
+        The onsets are used by :py:meth:`write` to store the data as a
+        discontinuous EDF+D file.
+
+        Examples
+        --------
+        >>> recording.epoch_length = 0.3  # doctest: +SKIP
+        >>> recording.set_record_onsets([0.0, 12.5, 40.1])  # doctest: +SKIP
+        """
+        self._record_onsets = list(onsets)
+
     def _update_description(self) -> None:
         """Update inherited description metadata for the recording."""
         file_name = f"*_{self.recording_id}_"
@@ -743,6 +772,27 @@ class EMGRecording(Recording):
         ----------
         output_path : os.PathLike | str
             The path where the output files will be written.
+
+        See Also
+        --------
+        :py:func:`~bidslab.utils.edf.write_recording_data`
+            Writes the EMG sample data to an EDF(+) or BDF(+) file.
+        :py:func:`~bidslab.utils.edf.read_edf_data`
+            The dictionary returned by this function is stored in :py:attr:`_edf_meta`
+            and used to populate metadata fields in the EDF file.
+        :py:attr:`~bidslab.settings.Settings.EDF_FILE_FORMAT`
+            Determines whether the data is written as EDF(+) or BDF(+).
+
+        Notes
+        -----
+        Data available via :py:attr:`data` is written as an EDF(+) or BDF(+) file
+        according to the :py:attr:`~bidslab.settings.Settings.EDF_FILE_FORMAT` setting.
+        Rows that are ``NaN`` in all channels are treated as gaps when the recording was
+        loaded in epochs and are stored as a discontinuous EDF+D file. Explicit
+        epoch onsets can be provided through the ``set_record_onsets``
+        method together with ``epoch_length``. If metadata is available in
+        :py:attr:`_edf_meta` it will be used to populate metadata fields in the EDF
+        file.
         """
         output_path = pathlib.Path(output_path)
 
@@ -750,9 +800,28 @@ class EMGRecording(Recording):
         if self.events:
             write_events_to_files(self, self.events, output_path)
 
-        # TODO write data files (_emg.bdf/edf/+)
-        # assumes data is .edf
-        # output_path_emg_data = append_path(output_path, "_emg.edf")
+        # write data file (_emg.edf / _emg.bdf)
+        if self._data is not None:
+            try:
+                _ = self.data
+            except Exception as e:
+                warn(
+                    f"Could not load data for run {self.recording_id}. "
+                    f"Data will not be written. Error: {e}",
+                    DataNotAvailableWarning,
+                )
+                return
+        if self._data is not None and self.sampling_frequency:
+            write_recording_data(
+                output_path,
+                "emg",
+                self._data,
+                self.sampling_frequency,
+                self.channels,
+                self._edf_meta,
+                epoch_length=self.epoch_length,
+                record_onsets=self._record_onsets,
+            )
 
         # write json sidecar (_emg.json)
         output_path_emg_json = append_path(output_path, "_emg.json")
@@ -774,7 +843,7 @@ class EMGRecording(Recording):
         if self._institution is not None:
             emg_description.update(asdict(self._institution))
 
-        # add task information to eeg_description
+        # add task information to emg_description
         if self.run is not None and self.run.acquisition is not None:
             task_description = self.run.acquisition.task.__dict__.copy()
             task_description.pop("acquisitions", None)

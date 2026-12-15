@@ -1003,7 +1003,7 @@ def load_tsv_data(
 
 # TODO: write tests, especially with multi-channel data
 @get_data()
-def load_edf_data(*, path: pathlib.Path) -> pd.DataFrame | np.ndarray:
+def load_edf_data(*, path: pathlib.Path) -> tuple[pd.DataFrame | np.ndarray, dict]:
     """
     Load signal samples from an EDF or BDF recording.
 
@@ -1026,6 +1026,8 @@ def load_edf_data(*, path: pathlib.Path) -> pd.DataFrame | np.ndarray:
         :py:class:`pandas.DataFrame` whose rows correspond to samples and whose
         columns correspond to channels. With the NumPy backend the result is a
         :py:class:`numpy.ndarray` of shape ``(n_samples, n_channels)``.
+    dict
+        Metadata from the EDF/BDF file.
 
     Raises
     ------
@@ -1075,7 +1077,7 @@ def load_edf_data(*, path: pathlib.Path) -> pd.DataFrame | np.ndarray:
             f"Data loading for package {data_load_package} is not implemented."
         )
 
-    return data
+    return data, content
 
 
 def _pkg_str_to_pkg_name(pkg_str: str) -> str:
