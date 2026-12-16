@@ -917,7 +917,6 @@ class IEEGRun(Run):
         eeg_description.pop("channels", None)
         eeg_description.pop("events", None)
         eeg_description.pop("run_id", None)
-        eeg_description.pop("_description", None)
 
         # eeg_software_filters = eeg_description.pop("software_filters", None)
         # eeg_hardware_filters = eeg_description.pop("hardware_filters", None)
@@ -934,12 +933,8 @@ class IEEGRun(Run):
         if self.acquisition is not None:
             task_description = self.acquisition.task.__dict__.copy()
             task_description.pop("acquisitions", None)
-            task_description.pop("_description", None)
             task_description.pop("task_id", None)
             task_description.pop("root", None)
-            task_description.pop(
-                "_acquisitions", None
-            )  # idk why it is not removed by clean_dict
             eeg_description.update(task_description)
 
         eeg_description = clean_dict(eeg_description)
