@@ -10,13 +10,13 @@
 [![codecov](https://codecov.io/github/cimt-unia/BIDSlab/graph/badge.svg)](https://codecov.io/github/cimt-unia/BIDSlab)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-[![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-2.0-4baaaa.svg)](https://github.com/cimt-unia/pyTermite/blob/main/CODE_OF_CONDUCT.md)
+[![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-2.0-4baaaa.svg)](https://github.com/cimt-unia/BIDSlab/blob/main/CODE_OF_CONDUCT.md)
 
 [![readthedocs](https://app.readthedocs.org/projects/bidslab/badge/?version=latest)](https://bidslab.readthedocs.io/en/latest/index.html)
 [![CI](https://github.com/cimt-unia/bidslab/actions/workflows/ci.yml/badge.svg)](https://github.com/cimt-unia/bidslab/actions/workflows/ci.yml)
 [![Tests](https://github.com/cimt-unia/bidslab/actions/workflows/tests.yml/badge.svg)](https://github.com/cimt-unia/bidslab/actions/workflows/tests.yml)
 [![Lint](https://github.com/cimt-unia/bidslab/actions/workflows/lint.yml/badge.svg)](https://github.com/cimt-unia/bidslab/actions/workflows/lint.yml)
-[![pre-commit.ci status](https://results.pre-commit.ci/badge/github/cimt-unia/pyTermite/main.svg)](https://results.pre-commit.ci/latest/github/cimt-unia/pyTermite/main)
+[![pre-commit.ci status](https://results.pre-commit.ci/badge/github/cimt-unia/BIDSlab/main.svg)](https://results.pre-commit.ci/latest/github/cimt-unia/BIDSlab/main)
 
 <!-- SPHINX-START-HERE -->
 
