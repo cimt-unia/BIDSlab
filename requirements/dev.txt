@@ -2,8 +2,6 @@
 #    uv pip compile --no-deps -o requirements/dev.txt --group dev pyproject.toml
 build==1.6.1
     # via bidslab (pyproject.toml:dev)
-edf-reader==0.1.3
-    # via bidslab (pyproject.toml)
 git-cliff==2.14.2
     # via bidslab (pyproject.toml:dev)
 mimesis==22.2.0

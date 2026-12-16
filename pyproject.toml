@@ -30,7 +30,6 @@ dependencies = [
     "uritools",
     "pandas",
     "numpy",
-    "edf_reader",
 ]
 
 [project.optional-dependencies]
@@ -185,6 +184,7 @@ ignore = [
     "S101",
     "S311",
 ]
+"examples/*" = ["INP001", "T201"]
 "tools/generate_requirements.py" = ["CPY001", "D"] # TODO: Remove
 
 [tool.ruff.lint.pydocstyle]
