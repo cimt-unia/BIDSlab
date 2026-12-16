@@ -965,7 +965,7 @@ class Run[A: AcquisitionType](Entity):
 
     def __repr__(self):
         """Return a string representation of the Run entity."""
-        return f"Run id={self.run_id}"
+        return f"<Run id={self.run_id}>"
 
     @property
     def acquisition(self) -> A | None:
