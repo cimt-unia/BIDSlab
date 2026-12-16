@@ -707,10 +707,10 @@ class Dataset:
         generated_by_out = []
         for gen_by in generated_by:
             if isinstance(gen_by, GeneratedBy):
-                gen_by = gen_by.__dict__
+                gen_by = gen_by.__dict__.copy()
                 container = gen_by.pop("_container", None)
                 if isinstance(container, Container):
-                    gen_by["container"] = container.__dict__
+                    gen_by["container"] = container.__dict__.copy()
                 else:
                     gen_by["container"] = container
             generated_by_out.append(gen_by)
