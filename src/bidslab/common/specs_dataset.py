@@ -602,13 +602,13 @@ class Dataset:
         participants_dataframe = pd.DataFrame()
         for participant in self.participants.values():
             participant_dict = participant.__dict__.copy()
-            _ = participant_dict.pop("columns", None)
+            participant_dict.pop("columns", None)
             participant_dict = clean_dict(
                 participant_dict,
                 skip_keys_to_manipulate=ManipulateKeysOption.NO_MANIPULATION,
             )
 
-            _ = participant_dict.pop("columns", None)
+            participant_dict.pop("columns", None)
             participants_dataframe = pd.concat(
                 [participants_dataframe, pd.DataFrame([participant_dict])],
                 ignore_index=True,
@@ -695,12 +695,12 @@ class Dataset:
             dataset_description.pop("license_path", None),
             dataset_description.pop("citation_path", None),
         ]
-        _ = dataset_description.pop("sourcedata_path", None)
-        _ = dataset_description.pop("code_path", None)
-        _ = dataset_description.pop("stimuli_path", None)
-        _ = dataset_description.pop("phenotype_path", None)
-        _ = dataset_description.pop("derivatives_path", None)
-        _ = dataset_description.pop("_participants", None)
+        dataset_description.pop("sourcedata_path", None)
+        dataset_description.pop("code_path", None)
+        dataset_description.pop("stimuli_path", None)
+        dataset_description.pop("phenotype_path", None)
+        dataset_description.pop("derivatives_path", None)
+        dataset_description.pop("_participants", None)
         generated_by = dataset_description.pop("_generated_by", [])
         if get_settings_value("ADD_PROVENANCE"):
             generated_by.append(THIS_PACKAGE)

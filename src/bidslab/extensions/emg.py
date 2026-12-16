@@ -553,7 +553,7 @@ class EMGRecording(Recording):
         # Update values from self._description
         if self._description:
             emg_description = self._description.pop("emg", {})
-            _ = self._description.pop("task", None)
+            self._description.pop("task", None)
             set_attr_from_dict(self, {**self._description, **emg_description})
 
     def __repr__(self) -> str:
@@ -932,7 +932,7 @@ class EMGRecording(Recording):
                     )
 
                 coord_dict = asdict(coordsystem)
-                _ = coord_dict.pop("name", None)
+                coord_dict.pop("name", None)
                 coord_dict = clean_dict(coord_dict)
                 write_json(coord_dict, output_path=output_path_coordsystem)
 

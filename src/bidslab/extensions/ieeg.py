@@ -500,7 +500,7 @@ class IEEGSpace(Entity):
         if self.coordinate_system:
             output_path_coordsystem = append_path(output_path, "_coordsystem.json")
             coord_dict = asdict(self.coordinate_system)
-            _ = coord_dict.pop("name", None)
+            coord_dict.pop("name", None)
             coord_dict = clean_dict(coord_dict)
             write_json(coord_dict, output_path=output_path_coordsystem)
 
@@ -664,7 +664,7 @@ class IEEGRun(Run):
             ieeg_description = self._description.pop("ieeg", {})
             hardware_description = self._description.pop("hardware", {})
             institution_description = self._description.pop("institution", {})
-            _ = self._description.pop("task", None)
+            self._description.pop("task", None)
             set_attr_from_dict(self, {**ieeg_description})
             self.hardware = hardware_description
             self.institution = institution_description

@@ -181,7 +181,7 @@ def clean_dict(
     dict_output = delete_none_from_dict(dict_input)
     dict_output = delete_private_fields_from_dict(dict_output)
     dict_output = dict_paths_to_strings(dict_output)
-    _ = dict_output.pop("root", None)
+    dict_output.pop("root", None)
     # Will raise DeprecationWarning due to __contains__ raising TypeError in Python
     # versions < 3.12
     if skip_keys_to_manipulate not in ManipulateKeysOption:
