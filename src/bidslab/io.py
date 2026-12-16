@@ -83,9 +83,9 @@ def load_dataset(path: os.PathLike | str, bids_version: str = "1.10.1") -> Datas
 
     Load a dataset and access motion data:
 
-    >>> for participant in dataset.participants:
-    ...     for session in participant.sessions:
-    ...         for datatype in session.datatypes:
+    >>> for participant in dataset.participants.values():
+    ...     for session in participant.sessions.values():
+    ...         for datatype in session.datatypes.values():
     ...             if datatype.datatype_name == "motion":
     ...                 print(
     ...                     f"Motion data for {participant.participant_id}/" +
