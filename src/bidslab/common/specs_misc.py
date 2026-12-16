@@ -1033,7 +1033,7 @@ class Run[A: AcquisitionType](Entity):
                     start_time = description.pop("start_time", None)
                     physio_type = description.pop("physio_type", None)
                     hardware = Hardware(
-                        manufacturer=description.pop("maunfacturer", None),
+                        manufacturer=description.pop("manufacturer", None),
                         manufacturers_model_name=description.pop(
                             "manufacturers_model_name", None
                         ),
