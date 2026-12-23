@@ -16,22 +16,30 @@ with each datatype.
 
 import os
 import pathlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 from warnings import warn
 
-from bidslab.common.base import BaseTask
-from bidslab.common.specs_task import Task
-from bidslab.extensions.eeg import EEGTask, parse_eeg_json_sidecar
-from bidslab.extensions.emg import EMGTask, parse_emg_json_sidecar
-from bidslab.extensions.ieeg import IEEGTask, parse_ieeg_json_sidecar
-from bidslab.extensions.motion import MotionTask, parse_motion_json_sidecar
+from bidslab.common.base import BaseTask, Entity
+from bidslab.extensions.eeg import EEG_SCHEMAS, EEGTask
+from bidslab.extensions.emg import EMG_SCHEMAS, EMGTask
+from bidslab.extensions.ieeg import IEEG_SCHEMAS, IEEGTask
+from bidslab.extensions.motion import MOTION_SCHEMAS, MotionTask
+from bidslab.extensions.mri.anat import ANAT_SCHEMAS, AnatTask
+from bidslab.extensions.mri.dwi import DWIAcquisition
+from bidslab.extensions.mri.fmap import FmapAcquisition
+from bidslab.extensions.mri.func import FUNC_SCHEMAS, FuncTask
+from bidslab.extensions.mri.perf import PerfAcquisition
 from bidslab.settings import get_settings_value
-from bidslab.utils.dict_manipulation import ManipulateKeysOption, clean_dict
-from bidslab.utils.exceptions import TopLevelEntityNotLinkedWarning
+from bidslab.utils.exceptions import (
+    FieldEntryNotValidError,
+    TopLevelEntityNotLinkedWarning,
+)
 from bidslab.utils.helpers import (
-    get_entity_from_file,
-    get_tsv_json_files,
+    get_higher_directories,
+    get_json_files,
+    get_next_entity_ids,
+    parse_json_sidecar,
     set_attr_from_dict,
     write_entities,
 )
@@ -42,15 +50,120 @@ if TYPE_CHECKING:
 
 # Datatypes that can contain task information in BIDS
 DATATYPES_WITH_TASKS = {
-    # "anat",  # needs special implementation
     "meg",
     "eeg",
     "ieeg",
     "beh",
-    "pet",
     "nirs",
     "motion",
     "emg",
+    "func",
+}
+
+DATATYPES_WITH_OPTIONAL_TASKS = {
+    "anat",
+    "pet",  # maybe not (physio and stim have enforced task)
+    "mrs",
+}
+
+DATATYPES_WITHOUT_TASKS = {
+    "dwi",
+    "perf",
+    "fmap",
+    "micr",
+}
+
+# dict with the ending for sidecar files for the datatypes
+DATATYPE_FILEENDINGS = {
+    "anat": {
+        "Chimap",
+        "M0map",
+        "MTRmap",
+        "MTVmap",
+        "MTsat",
+        "MWFmap",
+        "PDmap",
+        "R1map",
+        "R2map",
+        "R2starmap",
+        "RB1map",
+        "S0map",
+        "T1map",
+        "T1rho",
+        "T2map",
+        "T2starmap",
+        "TB1map",
+        "FLAIR",
+        "PDT2",
+        "PDw",
+        "T1w",
+        "T2starw",
+        "T2w",
+        "UNIT1",
+        "angio",
+        "implaneT1",
+        "inplaneT2",
+    },
+    "func": {"bold", "sbref", "cbv", "noRF"},
+    "dwi": {
+        "dwi",
+        "sbref",
+        "ADC",
+        "FA",
+        "S0map",
+        "colFA",
+        "expADC",
+        "trace",
+    },
+    "perf": {"asl", "m0scan", "noRF"},
+    "fmap": {
+        "epi",
+        "fieldmap",
+        "magnitude",
+        "magnitude1",
+        "magnitude2",
+        "phase1",
+        "phase2",
+        "phasediff",
+        "TB1AFI",
+        "TB1DAM",
+        "TB1EPI",
+        "TB1RFM",
+        "TB1SRGE",
+        "TB1TFL",
+        "TB1map",
+        "RB1COR",
+        "RB1map",
+    },
+    "meg": "meg",
+    "eeg": "eeg",
+    "ieeg": "ieeg",
+    "beh": "beh",
+    "pet": "pet",
+    "micr": {
+        "2PE",
+        "BF",
+        "CARS",
+        "CONF",
+        "DIC",
+        "DF",
+        "FLUO",
+        "MPE",
+        "NLO",
+        "OCT",
+        "PC",
+        "PLI",
+        "SEM",
+        "SPIM",
+        "SR",
+        "TEM",
+        "XPCT",
+        "uCT",
+    },
+    "nirs": "nirs",
+    "motion": "motion",
+    "mrs": {"mrsi", "mrsref", "svs", "unloc"},
+    "emg": "emg",
 }
 
 
@@ -103,7 +216,9 @@ class Datatype:
 
         self._session: Session | None = None
 
-        self._tasks: dict[str, BaseTask] | None = None
+        self._bottom_level_entities: dict[str, Entity] | dict[str, BaseTask] | None = (
+            None
+        )
 
         if kwargs:
             set_attr_from_dict(self, kwargs)
@@ -131,64 +246,48 @@ class Datatype:
         self._session = value
 
     @property
-    def tasks(self) -> dict[str, BaseTask]:
+    def bottom_level_entities(self) -> dict[str, Entity] | dict[str, BaseTask] | None:
         # numpydoc ignore=RT01
-        """Get the tasks associated with this Datatype."""
-        if not self._tasks:
-            self._tasks = {}
+        """Get the next lower entities associated with this Datatype."""
+        if not self._bottom_level_entities:
+            self._bottom_level_entities = {}
+
             if self.datatype_name in DATATYPES_WITH_TASKS:
-                files = self.root.iterdir()
-                task_ids = set()
-                for file in files:
-                    try:
-                        task_ids.add(
-                            get_entity_from_file(
-                                file,
-                                "task",
-                            )["task"]
-                        )
-                    except KeyError:
-                        continue
-                create_tasks(self, task_ids)
-
-            elif not get_settings_value("IGNORE_NOT_IMPLEMENTED"):
-                raise NotImplementedError
-
-            # If no tasks are found, create a default one
-            if not self._tasks:
-                self._tasks.update(
-                    {
-                        "task-00": Task(
-                            task_name="n/a",
-                            task_id="task-00",
-                            base_path=self.root,
-                            virtual_entity=True,
-                            datatype=self,
-                        )
-                    }
+                task_entities = get_next_entity_ids(
+                    self.root, "task", self.get_top_level_entities()
                 )
+                self._bottom_level_entities = create_tasks(
+                    self, set(task_entities.keys())
+                )
+            elif self.datatype_name in DATATYPES_WITH_OPTIONAL_TASKS:
+                task_entities = get_next_entity_ids(
+                    self.root, "task", self.get_top_level_entities()
+                )
+                self._bottom_level_entities = create_optional_tasks(self, task_entities)
+            else:
+                self._bottom_level_entities = create_other_entities(self)
+        return self._bottom_level_entities
 
-        return self._tasks
-
-    @tasks.setter
-    def tasks(self, value: Iterable[Mapping] | Iterable[BaseTask]) -> None:
+    @bottom_level_entities.setter
+    def bottom_level_entities(self, value: Iterable[Entity]) -> None:
         # numpydoc ignore=GL08
         if isinstance(value, Iterable):
-            if all(isinstance(entry, Mapping) for entry in value):
-                self._tasks = {}
+            if all(isinstance(entry, Entity) for entry in value):
+                self._bottom_level_entities = {}
                 for entry in value:
-                    assert isinstance(entry, Mapping)  # for mypy
-                    self._tasks.update(
-                        {entry.task_id: Task(base_path=self.root, **entry)}  # type: ignore[attr-defined]
+                    assert isinstance(entry, Entity)  # for mypy
+                    assert entry._entity_id is not None
+                    self._bottom_level_entities.update(
+                        {entry._entity_id: entry}  # type: ignore[arg-type]
                     )
-            elif all(isinstance(entry, BaseTask) for entry in value):
-                self._tasks = {}
-                for entry in value:
-                    assert isinstance(entry, BaseTask)  # for mypy
-                    assert entry.task_id is not None
-                    self._tasks.update({entry.task_id: entry})
+            else:
+                raise TypeError(
+                    "Field `BottomLevelEntities` must be a list of Entity objects"
+                )
         else:
-            raise TypeError("Field `Tasks` must be a list of Task objects")
+            raise TypeError(
+                "Field `BottomLevelEntities` must be a list of Entity objects"
+            )
 
     def get_top_level_entities(self) -> list[str | Any]:
         """
@@ -230,12 +329,13 @@ class Datatype:
         --------
         >>> datatype.write("out/sub-01_ses-01")
         """
-        write_entities(output_path, self.tasks.values())
+        if self.bottom_level_entities:
+            write_entities(output_path, self.bottom_level_entities.values())
 
 
-def create_tasks(cls: Datatype, task_ids: set[str]) -> None:
+def create_tasks(cls: Datatype, task_ids: set[str]) -> dict[str, BaseTask]:
     """
-    Create the tasks and add them to the cls object.
+    Create the tasks and return them.
 
     Parameters
     ----------
@@ -246,102 +346,88 @@ def create_tasks(cls: Datatype, task_ids: set[str]) -> None:
 
     Returns
     -------
-    None
-        Tasks in the cls object are updated.
+    dict[str, BaseTask]
+        Tasks for the given datatype object.
     """
-    # create the task and update the tasks dict in the cls object
-    cls._tasks = {}
+    # create the task and update the tasks dict
+    tasks: dict[str, BaseTask] = {}
     for task_id in task_ids:
-        _, json_path = get_tsv_json_files(
-            cls.root, f"*task-{task_id}*_{cls.datatype_name}"
+        entities = cls.get_top_level_entities()
+        entities.append(task_id)
+
+        json_path = get_json_files(
+            get_higher_directories(cls.root),
+            DATATYPE_FILEENDINGS[cls.datatype_name],
+            entities,
         )
         if not json_path:
-            raise FileNotFoundError
+            raise FileNotFoundError("No suitable json sidecar found.")
 
         match cls.datatype_name:
             case "eeg":
-                data = parse_eeg_json_sidecar(json_path)
-                data_desc = clean_dict(
-                    data,
-                    skip_keys_to_manipulate=ManipulateKeysOption.ALL_KEYS_MANIPULATE,
-                    string_manipulation=to_snakecase,
+                data = parse_json_sidecar(
+                    json_path, schemas=EEG_SCHEMAS, string_manipulation=to_snakecase
                 )
-                # TODO: add electrodes here like with emg
-                task_description = data_desc.pop("task", None)
-                task_name = task_description.pop("task_name", None)
-                description = {
-                    "_description": data_desc,
-                    **task_description,
-                }
-                cls._tasks.update(
+                tasks.update(
                     {
-                        "task-" + task_id: EEGTask(
-                            task_id="task-" + task_id,
-                            task_name=task_name,
+                        task_id: EEGTask(
+                            task_id=task_id,
                             base_path=cls.root,
                             datatype=cls,
-                            **description,
+                            **data["task"],
                         )
                     }
                 )
             case "ieeg":
-                data = parse_ieeg_json_sidecar(json_path)
-                data_desc = clean_dict(
-                    data,
-                    skip_keys_to_manipulate=ManipulateKeysOption.ALL_KEYS_MANIPULATE,
-                    string_manipulation=to_snakecase,
+                data = parse_json_sidecar(
+                    json_path, schemas=IEEG_SCHEMAS, string_manipulation=to_snakecase
                 )
-                # TODO: add electrodes here like with emg
-                task_description = data_desc.pop("task", None)
-                task_name = task_description.pop("task_name", None)
-                description = {
-                    "_description": data_desc,
-                    **task_description,
-                }
-                cls._tasks.update(
+                tasks.update(
                     {
-                        "task-" + task_id: IEEGTask(
-                            task_id="task-" + task_id,
-                            task_name=task_name,
+                        task_id: IEEGTask(
+                            task_id=task_id,
                             base_path=cls.root,
                             datatype=cls,
-                            **description,
+                            **data["task"],
                         )
                     }
                 )
             case "emg":
-                data = parse_emg_json_sidecar(json_path)
-                data_desc = clean_dict(
-                    data,
-                    skip_keys_to_manipulate=ManipulateKeysOption.ALL_KEYS_MANIPULATE,
-                    string_manipulation=to_snakecase,
+                data = parse_json_sidecar(
+                    json_path, schemas=EMG_SCHEMAS, string_manipulation=to_snakecase
                 )
-                # TODO: add electrodes here
-                task_description = data_desc.pop("task", None)
-                task_name = task_description.pop("task_name", None)
-                description = {
-                    "_description": data_desc,
-                    **task_description,
-                }
-                cls._tasks.update(
+                tasks.update(
                     {
-                        "task-" + task_id: EMGTask(
-                            task_id="task-" + task_id,
-                            task_name=task_name,
+                        task_id: EMGTask(
+                            task_id=task_id,
                             base_path=cls.root,
                             datatype=cls,
-                            **description,
+                            **data["task"],
                         )
                     }
                 )
             case "motion":
-                data = parse_motion_json_sidecar(json_path)
-                task_name = data["task"].pop("TaskName")
-                cls._tasks.update(
+                data = parse_json_sidecar(
+                    json_path, schemas=MOTION_SCHEMAS, string_manipulation=to_snakecase
+                )
+                tasks.update(
                     {
-                        "task-" + task_id: MotionTask(
-                            task_id="task-" + task_id,
-                            task_name=task_name,
+                        task_id: MotionTask(
+                            task_id=task_id,
+                            base_path=cls.root,
+                            datatype=cls,
+                            **data["task"],
+                        )
+                    }
+                )
+            case "func":
+                data = parse_json_sidecar(
+                    json_path, schemas=FUNC_SCHEMAS, string_manipulation=to_snakecase
+                )
+                tasks.update(
+                    {
+                        task_id: FuncTask(
+                            task_id=task_id,
                             base_path=cls.root,
                             datatype=cls,
                             **data["task"],
@@ -351,3 +437,123 @@ def create_tasks(cls: Datatype, task_ids: set[str]) -> None:
             case _:
                 if not get_settings_value("IGNORE_NOT_IMPLEMENTED"):
                     raise NotImplementedError
+
+    return tasks
+
+
+def create_optional_tasks(
+    cls: Datatype, task_entities: dict[str, bool]
+) -> dict[str, BaseTask]:
+    """
+    Create the optional tasks and return them.
+
+    Parameters
+    ----------
+    cls : Datatype
+        The datatype object where the tasks should be added to.
+    task_entities : dict[str, bool]
+        Dictionary containing the task ids and whether they are real or virtual.
+
+    Returns
+    -------
+    dict[str, BaseTask]
+        Tasks for the given datatype object.
+    """
+    tasks: dict[str, BaseTask] = {}
+
+    for key, value in task_entities.items():
+        if value:  # create virtual tasks (ignore json file)
+            json_path = None
+        else:  # create real tasks (get json file)
+            entities = cls.get_top_level_entities()
+            entities.append(key)
+            json_path = get_json_files(
+                get_higher_directories(cls.root),
+                DATATYPE_FILEENDINGS[cls.datatype_name],
+                entities,
+            )
+            if not json_path:
+                raise FileNotFoundError(
+                    "No suitable json sidecar found, "
+                    "despite the optional task existing."
+                )
+        match cls.datatype_name:
+            case "anat":
+                data = {}
+                if json_path:
+                    data = parse_json_sidecar(json_path, ANAT_SCHEMAS, to_snakecase)
+                tasks.update(
+                    {
+                        key: AnatTask(
+                            task_id=key,
+                            base_path=cls.root,
+                            datatype=cls,
+                            virtual_entity=value,
+                            **data.pop("task", {}),
+                        )
+                    }
+                )
+            case _:
+                if not get_settings_value("IGNORE_NOT_IMPLEMENTED"):
+                    raise NotImplementedError
+
+    return tasks
+
+
+def create_other_entities(cls: Datatype) -> dict[str, Entity]:
+    """
+    Create the next lower entities for datatypes without tasks and return them.
+
+    Parameters
+    ----------
+    cls : Datatype
+        The datatype object where the entities should be added to.
+
+    Returns
+    -------
+    dict[str, Entity]
+        Entities for the given datatype object.
+    """
+    output_entities: dict[str, Entity] = {}
+
+    match cls.datatype_name:
+        case "dwi":
+            acq_entities = get_next_entity_ids(
+                cls.root, "acq", cls.get_top_level_entities()
+            )
+            for key, value in acq_entities.items():
+                output_entities[key] = DWIAcquisition(
+                    base_path=cls.root,
+                    acquisition_id=key,
+                    virtual_entity=value,
+                    datatype=cls,
+                )
+        case "perf":
+            acq_entities = get_next_entity_ids(
+                cls.root, "acq", cls.get_top_level_entities()
+            )
+            for key, value in acq_entities.items():
+                output_entities[key] = PerfAcquisition(
+                    base_path=cls.root,
+                    acquisition_id=key,
+                    virtual_entity=value,
+                    datatype=cls,
+                )
+        case "fmap":
+            acq_entities = get_next_entity_ids(
+                cls.root, "acq", cls.get_top_level_entities()
+            )
+            for key, value in acq_entities.items():
+                output_entities[key] = FmapAcquisition(
+                    base_path=cls.root,
+                    acquisition_id=key,
+                    virtual_entity=value,
+                    datatype=cls,
+                )
+        case "micr":
+            if not get_settings_value("IGNORE_NOT_IMPLEMENTED"):
+                raise NotImplementedError
+        case _:
+            raise FieldEntryNotValidError("Given datatype name is invalid.")
+
+    return output_entities

@@ -38,8 +38,9 @@ from bidslab.utils.exceptions import (
 from bidslab.utils.helpers import (
     add_object_to_sequence,
     copy_file,
+    get_files,
+    get_json_files,
     get_root_files,
-    get_tsv_json_files,
     parse_descriptive_tsv,
     parse_json_sidecar,
     set_attr_from_dict,
@@ -432,6 +433,10 @@ class Dataset:
                     self._generated_by.append(gen_by)
             elif all(isinstance(entry, GeneratedBy) for entry in value):
                 self._generated_by = value  # type: ignore[assignment]  # mypy cannot type narrow on all()
+            else:
+                raise TypeError(
+                    "Field `GeneratedBy` must be a list of GeneratedBy objects"
+                )
         else:
             raise TypeError("Field `GeneratedBy` must be a list of GeneratedBy objects")
 
@@ -454,6 +459,10 @@ class Dataset:
                     self._source_datasets.append(SourceDataset(**entry))
             elif all(isinstance(entry, SourceDataset) for entry in value):
                 self._source_datasets = value  # type: ignore[assignment]  # mypy cannot type narrow on all()
+            else:
+                raise TypeError(
+                    "Field `SourceDatasets` must be a list of SourceDataset objects"
+                )
         else:
             raise TypeError(
                 "Field `SourceDatasets` must be a list of SourceDataset objects"
@@ -464,13 +473,19 @@ class Dataset:
         # numpydoc ignore=RT01
         """Get participants declared in the dataset."""
         if not self._participants:
-            tsv_path, json_path = get_tsv_json_files(self.root, "participants")
+            tsv_path = get_files(self.root, "tsv", "participants", [])
+            json_path_seq = get_json_files(self.root, "participants", [])
+            if json_path_seq is not None:
+                json_path = json_path_seq[0]
+            else:
+                json_path = None
+
             self._participants = get_participants_from_files(
                 self, tsv_path=tsv_path, json_path=json_path
             )
 
             # If no participants are found, create a default one
-            if len(self._participants) == 0:
+            if self._participants == {}:
                 self._participants.update(
                     {
                         "sub-00": Participant(
@@ -504,6 +519,10 @@ class Dataset:
                 for entry in value:
                     assert isinstance(entry, Participant)  # for mypy
                     self._participants.update({entry.participant_id: entry})
+            else:
+                raise TypeError(
+                    "Field `Participants` must be a list of Participant objects"
+                )
         else:
             raise TypeError(
                 "Field `Participants` must be a list of Participant objects"
@@ -604,8 +623,7 @@ class Dataset:
                 [participants_dataframe, pd.DataFrame([participant_dict])],
                 ignore_index=True,
             )
-        participants_dataframe.dropna(axis=1, how="all", inplace=True)
-        return participants_dataframe
+        return participants_dataframe.dropna(axis=1, how="all")
 
     def _columns(self) -> set[Column]:
         """
@@ -740,7 +758,9 @@ class Dataset:
                 path.mkdir(parents=True, exist_ok=True)
             participant.write(path)
 
-    def write_phenotype(self, output_path: os.PathLike | str) -> None:  # ruff: ignore[C901]
+    def write_phenotype(  # ruff: ignore[C901]
+        self, output_path: os.PathLike | str
+    ) -> None:
         """
         Write phenotype measurement tables and sidecars.
 
@@ -974,13 +994,14 @@ def get_phenotypes_from_files(
     measurement_tools: dict[str, MutableSequence] = {}
 
     if pht_path := dataset.phenotype_path:
-        files = pht_path.iterdir()
+        files = pathlib.Path(pht_path).iterdir()
         measurement_tool_names = set()
         for file in files:
             measurement_tool_names.add(file.stem)
         for toolname in measurement_tool_names:
             measurement_columns = []
-            pht_tsv_path, pht_json_path = get_tsv_json_files(pht_path, toolname)
+            pht_tsv_path = get_files(pathlib.Path(pht_path), "tsv", toolname, [])
+            pht_json_path = get_json_files(pathlib.Path(pht_path), toolname, [])
 
             if pht_json_path:
                 column_data = parse_json_sidecar(pht_json_path)
