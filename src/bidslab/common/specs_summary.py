@@ -31,8 +31,9 @@ from bidslab.utils.exceptions import FieldMissingError, TopLevelEntityNotLinkedW
 from bidslab.utils.helpers import (
     add_object_to_sequence,
     append_path,
-    get_matching_subpaths,
-    get_tsv_json_files,
+    get_files,
+    get_higher_directories,
+    get_json_files,
     parse_descriptive_tsv,
     parse_json_sidecar,
     write_json,
@@ -282,27 +283,9 @@ class Session(Entity):
     def scans(self) -> Sequence[Scan] | None:
         # numpydoc ignore=RT01
         """Get scans metadata associated with the session."""
-        if not self._scans:
-            dataset_root = self.root
-
-            if participant := self.participant:
-                if participant.dataset:
-                    dataset_root = participant.dataset.root
-                else:
-                    warn(
-                        "Top-level Participant object of this Session has no linked "
-                        "top-level Dataset object. Therefore this Session's 'root' "
-                        "attribute is used for Scan detection.",
-                        TopLevelEntityNotLinkedWarning,
-                    )
-            else:
-                warn(
-                    "Session is not linked to a Participant object. Therefore "
-                    "this session's 'root' attribute is used for scan detection.",
-                    TopLevelEntityNotLinkedWarning,
-                )
-
-            self._scans = get_scans_from_files(self, dataset_root=dataset_root)
+        if self._scans is None:
+            directories = get_higher_directories(self.root)
+            self._scans = get_scans_from_files(self, directories)
             if self._scans == []:
                 self._scans = None
             if self._scans:
@@ -322,6 +305,8 @@ class Session(Entity):
                     self._scans.append(Scan(base_path=self.root, session=self, **entry))
             elif all(isinstance(entry, Scan) for entry in value):
                 self._scans = value  # type: ignore[assignment]  # mypy cannot type narrow on all()
+            else:
+                raise TypeError("Field `Scans` must be a list of Scan objects")
         else:
             raise TypeError("Field `Scans` must be a list of Scan objects")
 
@@ -368,6 +353,8 @@ class Session(Entity):
                 for entry in value:
                     assert isinstance(entry, Datatype)  # for mypy
                     self._datatypes.update({entry.datatype_name: entry})
+            else:
+                raise TypeError("Field `Datatypes` must be a list of Datatype objects")
         elif isinstance(value, dict):
             self._datatypes = value
         else:
@@ -587,7 +574,12 @@ class Participant(Entity):
                     assert isinstance(entry, MeasurementTool)  # for mypy
                     entry.participant = self
                 self._phenotype = value  # type: ignore[assignment]  # mypy cannot type narrow on all()
-        elif not value:
+            else:
+                raise TypeError(
+                    "Field `Phenotype` must be a list of "
+                    "MeasurementTool objects or None"
+                )
+        elif value is None:
             self._phenotype = None
         else:
             raise TypeError(
@@ -599,13 +591,13 @@ class Participant(Entity):
         # numpydoc ignore=RT01
         """Get sessions linked to the participant."""
         if not self._sessions:
-            tsv_path, _ = get_tsv_json_files(
-                self.root, f"{self.participant_id}_sessions"
+            tsv_path = get_files(
+                self.root, "tsv", "sessions", self.get_top_level_entities()
             )
             self._sessions = get_sessions_from_files(self, tsv_path=tsv_path)
 
             # If no sessions are found, create a default one
-            if len(self._sessions) == 0:
+            if self._sessions == {}:
                 self._sessions.update(
                     {
                         "ses-00": Session(
@@ -620,7 +612,9 @@ class Participant(Entity):
         return self._sessions
 
     @sessions.setter
-    def sessions(self, value: Sequence[Mapping] | Sequence[Session]) -> None:
+    def sessions(
+        self, value: Sequence[Mapping] | Sequence[Session] | dict[str, Session]
+    ) -> None:
         # numpydoc ignore=GL08
         if isinstance(value, Sequence):
             if all(isinstance(entry, Mapping) for entry in value):
@@ -628,13 +622,17 @@ class Participant(Entity):
                 for entry in value:
                     assert isinstance(entry, Mapping)  # for mypy
                     self._sessions.update(
-                        {entry.session_id: Session(base_path=self.root, **entry)}  # type: ignore[attr-defined]
+                        {entry["session_id"]: Session(base_path=self.root, **entry)}  # type: ignore[attr-defined]
                     )
             elif all(isinstance(entry, Session) for entry in value):
                 self._sessions = {}
                 for entry in value:
                     assert isinstance(entry, Session)  # for mypy
                     self._sessions.update({entry.session_id: entry})
+            else:
+                raise TypeError("Field `Sessions` must be a list of Session objects")
+        elif isinstance(value, dict):
+            self._sessions = value
         else:
             raise TypeError("Field `Sessions` must be a list of Session objects")
 
@@ -664,8 +662,7 @@ class Participant(Entity):
                 [sessions_dataframe, pd.DataFrame([session_dict])],
                 ignore_index=True,
             )
-        sessions_dataframe.dropna(axis=1, how="all", inplace=True)
-        return sessions_dataframe
+        return sessions_dataframe.dropna(axis=1, how="all")
 
     def get_top_level_entities(self) -> list[str | Any]:
         """
@@ -786,7 +783,7 @@ def get_sessions_from_files(
 
 def get_scans_from_files(
     session: Session,
-    dataset_root: pathlib.Path,
+    directories: Sequence[pathlib.Path],
 ) -> Sequence[Scan]:
     """
     Load scan table entries for a session from the BIDS hierarchy.
@@ -795,58 +792,45 @@ def get_scans_from_files(
     ----------
     session : Session
         Session for which scan metadata should be loaded.
-    dataset_root : pathlib.Path
-        Root of the containing dataset, used to resolve inheritance levels.
+    directories : Sequence[pathlib.Path]
+        List of directories for loading the files.
 
     Returns
     -------
     Sequence[Scan]
         Scan objects parsed from the nearest applicable scans tables.
-
-    Notes
-    -----
-    The BIDS inheritance principle is approximated by walking matching subject
-    and session subpaths and applying the furthest-down ``*_scans.tsv`` file.
-    Scan-column descriptions from JSON sidecars are converted into
-    :py:class:`~bidslab.common.specs_misc.Column` objects and attached to every
-    resulting :py:class:`Scan`.
     """
     # For every level before sessions:
     # - scans.json can be in root, subject or session level
     # - scans.tsv can be in subject or session level and the one from the entity
     #   furthest down the hierarchy is used
     column_data = {}
+    columns = []
     scans: Sequence[Scan] = []
 
-    subpaths = get_matching_subpaths(
-        path=session.root,
-        matches=["sub-*", "ses-*"],
-        root=dataset_root,
+    json_paths = get_json_files(directories, "scans", session.get_top_level_entities())
+    tsv_path = get_files(
+        directories[:-1], "tsv", "scans", session.get_top_level_entities()
     )
-    subpaths.add(dataset_root)
 
-    for dir_level in subpaths:
-        tsv_path, json_path = get_tsv_json_files(dir_level, "*scans")
-        columns = []
+    if json_paths:
+        column_data.update(parse_json_sidecar(json_paths))
 
-        if json_path:
-            column_data.update(parse_json_sidecar(json_path))
+    if column_data:
+        for column_name, column_values in column_data.items():
+            columns.append(Column(name=column_name, **column_values))
 
-        if column_data:
-            for column_name, column_values in column_data.items():
-                columns.append(Column(name=column_name, **column_values))
-
-        if tsv_path and dir_level != dataset_root:
-            scans = []
-            data = parse_descriptive_tsv(tsv_path)
-            for scan in data:
-                add_object_to_sequence(
-                    entity_list=scans,
-                    entity_class=Scan,
-                    base_path=session.root,
-                    **scan,
-                    columns=columns,
-                )
+    if tsv_path:
+        scans = []
+        data = parse_descriptive_tsv(tsv_path)
+        for scan in data:
+            add_object_to_sequence(
+                entity_list=scans,
+                entity_class=Scan,
+                base_path=session.root,
+                **scan,
+                columns=columns,
+            )
 
     return scans
 
@@ -878,12 +862,12 @@ def get_scans_from_exported_files(cls: Session, output_path: os.PathLike | str) 
         file_endings = DATATYPE_SCAN_FILEENDINGS.get(key, [])
         files: list[pathlib.Path] = []
         for file_ending in file_endings:
-            files.extend(cls.datatypes[key].root.glob(f"*{file_ending}"))
+            files.extend((output_path / key).glob(f"*{file_ending}"))
 
         for file in files:
             add_object_to_sequence(
                 entity_list=cls._scans,
                 entity_class=Scan,
                 base_path=cls.root,
-                filename=f"{key}/" + file.name,
+                filename=f"{key}/{file.name}",
             )
