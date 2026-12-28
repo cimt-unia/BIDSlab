@@ -178,6 +178,16 @@ class FieldPresentWarning(Warning):
     pass
 
 
+class BadDirectoryStructureError(Exception):
+    """
+    Exception raised when the directory structure does not follow the BIDS standard.
+
+    Typical use cases include accessing files in higher directories.
+    """
+
+    pass
+
+
 class FileMissingError(Exception):
     """
     Exception raised when a required file is absent.
