@@ -386,7 +386,7 @@ class TestGetNextEntityIDs:
 
         # Test
         entities = abk.utils.helpers.get_next_entity_ids(
-            tmp_root / "test", "run", ["sub-1", "ses-test"], filename_ending="physio"
+            tmp_root / "test", "run", ["sub-1", "ses-test"], file_ending="physio"
         )
         assert entities.pop("run-2", None) is False
         assert entities.pop("run-3", None) is False
@@ -406,7 +406,7 @@ class TestGetNextEntityIDs:
 
         # Test
         entities = abk.utils.helpers.get_next_entity_ids(
-            tmp_root / "test", "run", ["sub-1", "ses-test"], filename_ending="physio"
+            tmp_root / "test", "run", ["sub-1", "ses-test"], file_ending="physio"
         )
         assert entities == {}
 

@@ -399,6 +399,8 @@ class MotionRun(Run):
 
         self._events: Sequence[Event] | None = None
 
+        self._acquisition: MotionAcquisition | None = acquisition
+
         set_attr_from_dict(self, kwargs)
 
     @property

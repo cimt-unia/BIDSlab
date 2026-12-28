@@ -448,8 +448,8 @@ class IEEGSpace(Entity):
                 data = parse_json_sidecar(json_path, string_manipulation=to_snakecase)
                 self._coordinate_system = IEEGCoordinateSystem(
                     name=self.space_id.removeprefix("space-"),
-                    ieeg_coordinate_system=data.pop("eeg_coordinate_system"),
-                    ieeg_coordinate_units=data.pop("eeg_coordinate_units"),
+                    ieeg_coordinate_system=data.pop("ieeg_coordinate_system"),
+                    ieeg_coordinate_units=data.pop("ieeg_coordinate_units"),
                     **data,
                 )
 
@@ -995,7 +995,7 @@ class IEEGAcquisition(BaseAcquisition):
             for key, value in run_entities.items():
                 entities = self.get_top_level_entities()
                 entities.append(key)
-                run_json_path = get_json_files(self.root, "eeg", entities)
+                run_json_path = get_json_files(self.root, "ieeg", entities)
                 if run_json_path is not None:
                     run_json_content = parse_json_sidecar(
                         run_json_path,

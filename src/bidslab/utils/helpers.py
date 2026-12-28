@@ -490,11 +490,11 @@ def get_entity_from_file(path: pathlib.Path, entity_name: str) -> dict[str, str]
     return entities
 
 
-def get_next_entity_ids(
+def get_next_entity_ids(  # ruff: ignore[C901]
     directory: pathlib.Path,
     entity_name: str,
     entity_chain: Sequence[str],
-    filename_ending: str | None = None,
+    file_ending: str | Collection[str] | None = None,
 ) -> dict[str, bool]:
     """
     Get the entity ids for an entity name within the files of a directory.
@@ -514,7 +514,7 @@ def get_next_entity_ids(
     entity_chain : Sequence[str]
         Sequence containing all entity ids that the searched file
         may contain, including virtual entities.
-    filename_ending : str | None
+    file_ending : str | Collection[str] | None
         Optional additional string that must be contained at the end
         of the file (eg. ``"physio"`` for ``"..._physio.json"``).
         Must be without the file extension.
@@ -532,10 +532,15 @@ def get_next_entity_ids(
     """
     output_dict = {}
 
-    if filename_ending is None:
-        files = directory.glob(f"*{entity_name}-*")
+    if file_ending is None:
+        files = list(directory.glob(f"*{entity_name}-*"))
     else:
-        files = directory.glob(f"*{entity_name}-*{filename_ending}.*")
+        if isinstance(file_ending, str):
+            file_ending = {file_ending}
+
+        files = []
+        for fe in file_ending:
+            files.extend(list(directory.glob(f"*{entity_name}-*{fe}.*")))
 
     for file in files:
         if file.name.startswith(entity_name) or entity_chain == []:
@@ -547,19 +552,35 @@ def get_next_entity_ids(
                 entity = get_entity_from_file(file, entity_name)
                 output_dict.update({f"{entity_name}-{entity[entity_name]}": False})
 
-    if output_dict == {}:
-        if filename_ending is not None:
-            files_with_ending = list(directory.glob(f"*{filename_ending}.*"))
-            if not files_with_ending:
-                return output_dict
+    if output_dict == {}:  # TODO check if this works like intended
+        if file_ending is None:
+            files = list(directory.glob("*.*"))
+        else:
+            files = []
+            for fe in file_ending:
+                files.extend(list(directory.glob(f"*{fe}.*")))
 
-        output_dict.update({f"{entity_name}-0": True})
+        entity_dict = dict(e.split("-", 1) for e in entity_chain)
+        for file in files:
+            file_entities_dict = dict(
+                e.split("-", 1)
+                for e in file.name.split("_")[
+                    :-1
+                ]  # assumes that the filename ends with _{file_ending}.json
+            )
+
+            if all(
+                file_entities_dict[key] == entity_dict[key]
+                for key in file_entities_dict.keys() & entity_dict.keys()
+            ):
+                output_dict.update({f"{entity_name}-0": True})
+
     return output_dict
 
 
 def get_json_files(
     path: pathlib.Path | Sequence[pathlib.Path],
-    file_ending: str,
+    file_ending: str | Collection[str],
     entity_chain: Sequence[str],
 ) -> Sequence[pathlib.Path] | None:
     """
@@ -575,9 +596,9 @@ def get_json_files(
     Parameters
     ----------
     path : pathlib.Path | Sequence[pathlib.Path]
-        Directories in which the JSON companion files should be searched.
+        Directories in which the companion files should be searched.
         Assumes that the lowest directory appears first in the sequence.
-    file_ending : str
+    file_ending : str | Collection[str]
         Shared file name stem without extension, for example ``"motion"``.
     entity_chain : Sequence[str]
         Sequence containing all entity ids that the searched file
@@ -598,11 +619,16 @@ def get_json_files(
     --------
     :py:func:`parse_json_sidecar`
         Parses the returned JSON sidecar.
+    :py:func:`get_tsv_json_files`
+        Function to retrieve TSV and JSON filenames where all entities
+        within the filename must appear in the entity chain.
     :py:func:`get_higher_directories`
         Retrieve the directory levels up to the dataset root.
     """
     output_paths = []
 
+    if isinstance(file_ending, str):
+        file_ending = {file_ending}
     if isinstance(path, pathlib.Path):
         directories = [path]
     else:
@@ -612,22 +638,28 @@ def get_json_files(
     entity_dict = dict(e.split("-", 1) for e in entity_chain)
 
     for directory in directories:
-        patterns = [
-            f"*_{file_ending}.json",
-            f"{file_ending}.json",
-        ]
+        patterns = []
+        for fe in file_ending:
+            patterns.extend(
+                [
+                    f"*_{fe}.json",
+                    f"{fe}.json",
+                ]
+            )
 
         files = [file for p in patterns for file in directory.glob(p)]
 
         file_found = False
 
         for file in files:
-            if file.name == f"{file_ending}.json":
+            if file.name.split(".")[0] in file_ending:
                 file_entities = {}
             else:
                 file_entities = dict(
                     e.split("-", 1)
-                    for e in file.name.removesuffix(f"_{file_ending}.json").split("_")
+                    for e in file.name.split("_")[
+                        :-1
+                    ]  # assumes that the filename ends with _{file_ending}.json
                 )
 
             if all(
@@ -649,10 +681,10 @@ def get_json_files(
     return None
 
 
-def get_files(
+def get_files(  # ruff: ignore[C901]
     path: pathlib.Path | Sequence[pathlib.Path],
     file_extension: str,
-    file_ending: str,
+    file_ending: str | Collection[str],
     entity_chain: Sequence[str],
     allow_compression: bool = False,
 ) -> pathlib.Path | None:
@@ -665,10 +697,10 @@ def get_files(
     Parameters
     ----------
     path : pathlib.Path | Sequence[pathlib.Path]
-        Directories in which the files should be searched.
+        Directories in which the companion files should be searched.
     file_extension : str
         The searched file extension, e.g. ``"tsv"``.
-    file_ending : str
+    file_ending : str | Collection[str]
         Shared file name stem without extension, for example ``"participants"`` or
         ``"sub-01_task-rest_physio"``. If an entity chain is also given this field
         must only include the suffix and no entities (e.g. ``"participants"``).
@@ -710,6 +742,8 @@ def get_files(
 
     file_path = None
 
+    if isinstance(file_ending, str):
+        file_ending = {file_ending}
     if isinstance(path, pathlib.Path):
         directories = [path]
     else:
@@ -718,37 +752,34 @@ def get_files(
     entity_dict = dict(e.split("-", 1) for e in entity_chain)
 
     for directory in directories:
-        patterns = [
-            f"*_{file_ending}.{file_extension}",
-            f"{file_ending}.{file_extension}",
-        ]
-        if allow_compression:
+        patterns = []
+        for fe in file_ending:
             patterns.extend(
                 [
-                    f"*_{file_ending}.{file_extension}.gz",
-                    f"{file_ending}.{file_extension}.gz",
+                    f"*_{fe}.{file_extension}",
+                    f"{fe}.{file_extension}",
                 ]
             )
+        if allow_compression:
+            for fe in file_ending:
+                patterns.extend(
+                    [
+                        f"*_{fe}.{file_extension}.gz",
+                        f"{fe}.{file_extension}.gz",
+                    ]
+                )
 
         files = [file for p in patterns for file in directory.glob(p)]
 
         for file in files:
-            if file.name in (
-                f"{file_ending}.{file_extension}",
-                f"{file_ending}.{file_extension}.gz",
-            ):
+            if file.name.split(".")[0] in file_ending:
                 file_entities = {}
             else:
-                file_entities = dict(
-                    e.split("-", 1)
-                    for e in file.name.split(f"_{file_ending}.{file_extension}")[
-                        0
-                    ].split("_")  # this should also work with .gz files
-                )
+                file_entities = dict(e.split("-", 1) for e in file.name.split("_")[:-1])
 
             if all(
                 file_entities[key] == entity_dict[key]
-                for key in file_entities.keys() & entity_dict.keys()
+                for key in (file_entities.keys() & entity_dict.keys())
             ):
                 if file_path is None:
                     file_path = file
@@ -1276,6 +1307,43 @@ def load_edf_data(*, path: pathlib.Path) -> pd.DataFrame | np.ndarray:
         data = pd.DataFrame(data.T)
 
     return data
+
+
+@get_data()
+def load_nii_data(*, path: pathlib.Path) -> pd.DataFrame:  # ruff: ignore[ARG001]
+    """
+    Load NIfTI data with the configured tabular backend.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        Path to the TSV resource. If the file is missing, the surrounding
+        :py:func:`get_data` decorator may attempt to fetch it.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Dataframe containing the content of the given file.
+    """
+    if not get_settings_value("IGNORE_NOT_IMPLEMENTED"):
+        raise NotImplementedError
+    return pd.DataFrame()  # return empty dataframe
+
+
+def write_nii(data: pd.DataFrame, path: pathlib.Path) -> None:  # ruff: ignore[ARG001]
+    """
+    Write NIfTI data to disk.
+
+    Parameters
+    ----------
+    data : pd.DataFrame
+        Dataframe that contains the Data.
+    path : pathlib.Path
+        Path to the TSV resource. If the file is missing, the surrounding
+        :py:func:`get_data` decorator may attempt to fetch it.
+    """
+    if not get_settings_value("IGNORE_NOT_IMPLEMENTED"):
+        raise NotImplementedError
 
 
 def _pkg_str_to_pkg_name(pkg_str: str) -> str:

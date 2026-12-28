@@ -35,6 +35,7 @@ SHORT_FORMS = {
     "ecog": "ECOG",
     "seeg": "SEEG",
     "ieeg": "iEEG",
+    "mt": "MT",
 }
 
 

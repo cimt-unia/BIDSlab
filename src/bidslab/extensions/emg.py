@@ -666,7 +666,7 @@ class EMGRecording(Recording):
                 self.root,
                 "space",
                 self.get_top_level_entities(),
-                filename_ending="coordsystem",
+                file_ending="coordsystem",
             )
             for key in space_entities.keys():
                 entities = self.get_top_level_entities()
@@ -1025,7 +1025,7 @@ class EMGRun(Run):
                 self.root,
                 "recording",
                 self.get_top_level_entities(),
-                filename_ending="emg",
+                file_ending="emg",
             )
             for key, value in recording_entities.items():
                 entities = self.get_top_level_entities()
