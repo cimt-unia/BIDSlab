@@ -6,25 +6,25 @@ edf-reader==0.1.3
     # via bidslab (pyproject.toml)
 git-cliff==2.14.2
     # via bidslab (pyproject.toml:dev)
-mimesis==22.2.0
+mimesis==23.0.0
     # via bidslab (pyproject.toml:dev)
-mypy==2.4.1
+mypy==2.5.0
     # via bidslab (pyproject.toml:dev)
-myst-parser==5.1.0
+myst-parser==5.2.1
     # via bidslab (pyproject.toml:dev)
-numpy==2.5.4
+numpy==2.5.5
     # via bidslab (pyproject.toml)
 numpydoc==1.11.0
     # via bidslab (pyproject.toml:dev)
-packaging==26.3
+packaging==26.4
     # via bidslab (pyproject.toml:dev)
-pandas==3.1.1
+pandas==3.1.2
     # via bidslab (pyproject.toml)
-pandas-stubs==3.1.0.261029
+pandas-stubs==3.1.2.261202
     # via bidslab (pyproject.toml:dev)
 pre-commit==4.7.0
     # via bidslab (pyproject.toml:dev)
-pydata-sphinx-theme==0.24.0
+pydata-sphinx-theme==0.25.0
     # via bidslab (pyproject.toml:dev)
 pytest==9.2.0
     # via bidslab (pyproject.toml:dev)
@@ -36,9 +36,9 @@ pytest-random-order==1.2.0
     # via bidslab (pyproject.toml:dev)
 pytest-sugar==1.1.1
     # via bidslab (pyproject.toml:dev)
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
     # via bidslab (pyproject.toml:dev)
-ruff==0.17.4
+ruff==0.17.8
     # via bidslab (pyproject.toml:dev)
 setuptools==84.2.1
     # via bidslab (pyproject.toml:dev)
@@ -54,15 +54,15 @@ sphinx-last-updated-by-git==0.3.8
     # via bidslab (pyproject.toml:dev)
 sphinxcontrib-email==0.3.6
     # via bidslab (pyproject.toml:dev)
-syrupy==6.1.1
+syrupy==7.0.4
     # via bidslab (pyproject.toml:dev)
-tox==4.67.13
+tox==4.71.1
     # via bidslab (pyproject.toml:dev)
-tox-gh-actions==3.5.0
+tox-gh-actions==3.5.1
     # via bidslab (pyproject.toml:dev)
 twine==7.0.0
     # via bidslab (pyproject.toml:dev)
 typing-extensions==4.16.0
     # via bidslab (pyproject.toml:dev)
-uritools==7.0.0
+uritools==7.0.3
     # via bidslab (pyproject.toml)

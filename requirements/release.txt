@@ -6,9 +6,9 @@ edf-reader==0.1.3
     # via bidslab (pyproject.toml)
 git-cliff==2.14.2
     # via bidslab (pyproject.toml:release)
-numpy==2.5.4
+numpy==2.5.5
     # via bidslab (pyproject.toml)
-pandas==3.1.1
+pandas==3.1.2
     # via bidslab (pyproject.toml)
 setuptools==84.2.1
     # via bidslab (pyproject.toml:release)
@@ -16,5 +16,5 @@ setuptools-scm==10.3.4
     # via bidslab (pyproject.toml:release)
 twine==7.0.0
     # via bidslab (pyproject.toml:release)
-uritools==7.0.0
+uritools==7.0.3
     # via bidslab (pyproject.toml)
