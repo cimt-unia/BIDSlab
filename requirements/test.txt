@@ -2,11 +2,11 @@
 #    uv pip compile --no-deps -o requirements/test.txt --group test pyproject.toml
 edf-reader==0.1.3
     # via bidslab (pyproject.toml)
-mimesis==22.2.0
+mimesis==23.0.0
     # via bidslab (pyproject.toml:test)
-numpy==2.5.4
+numpy==2.5.5
     # via bidslab (pyproject.toml)
-pandas==3.1.1
+pandas==3.1.2
     # via bidslab (pyproject.toml)
 pytest==9.2.0
     # via bidslab (pyproject.toml:test)
@@ -18,11 +18,11 @@ pytest-random-order==1.2.0
     # via bidslab (pyproject.toml:test)
 pytest-sugar==1.1.1
     # via bidslab (pyproject.toml:test)
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
     # via bidslab (pyproject.toml:test)
-syrupy==6.1.1
+syrupy==7.0.4
     # via bidslab (pyproject.toml:test)
 typing-extensions==4.16.0
     # via bidslab (pyproject.toml:test)
-uritools==7.0.0
+uritools==7.0.3
     # via bidslab (pyproject.toml)
